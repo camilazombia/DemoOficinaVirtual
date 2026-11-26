@@ -781,11 +781,27 @@ function dashboardDeclarations() {
 	return rows.map((declaration, index) => {
 		const tax = taxByLabel[declaration.tax];
 		const object = tax === 'vehiculos' ? taxpayerHomeObjects.vehiculos[index % taxpayerHomeObjects.vehiculos.length]
-			: tax === 'ica' ? getTaxpayerIdentity().documentNumber : taxpayerHomeObjects[tax];
+			: tax === 'ica' ? (activeCompany?.nit || getTaxpayerIdentity().documentNumber) : taxpayerHomeObjects[tax];
 		if (taxpayerSession && taxpayerObjectRules[tax] && !taxpayerCanConsult(taxpayerSession, tax, object)) return null;
 		const reference = activeCompany ? String(300000000000 + Number(activeCompany.id) * 100 + index) : declaration.declaration;
 		return { ...declaration, declaration: reference, taxId: tax, object };
 	}).filter(Boolean);
+}
+
+function dashboardDeclarationDetailContext(record) {
+	const session = activeCompany || taxpayerSession;
+	const params = new URLSearchParams({ impuesto: record.tax, vigencia: record.year });
+	if (record.object) params.set('objeto', record.object);
+	const detail = declarationDetailContext(params, session);
+	if (!detail) return null;
+	const profile = activeCompany ? 'Agente autorizado'
+		: profileCurrentRole?.textContent || (taxpayerSession?.requiresObject ? 'Gran contribuyente' : 'Contribuyente');
+	return {
+		...detail,
+		dashboardFields: declarationDashboardFields(record, profile),
+		backToDashboard: true,
+		dashboardStatus: record.status,
+	};
 }
 
 function renderDashboard() {
@@ -796,6 +812,8 @@ function renderDashboard() {
 		const params = new URLSearchParams({ impuesto: declaration.tax, vigencia: declaration.year, declaracion: declaration.declaration, origen: 'inicio' });
 		if (declaration.object) params.set('objeto', declaration.object);
 		if (declaration.period !== '—') params.set('periodo', declaration.period);
+		params.set('perfil', activeCompany ? 'agente-autorizado' : taxpayerSession?.requiresObject ? 'gran-contribuyente' : 'contribuyente');
+		if (activeCompany) params.set('empresa', activeCompany.id);
 		return `<tr data-pending-declaration-row data-search-text="${icaEscape(searchText)}">
 			<td><span class="fw-semibold text-nowrap">${declaration.declaration}</span>${declaration.object ? `<span class="d-block small text-secondary">${icaEscape(declaration.object)}</span>` : ''}</td>
 			<td>${declaration.tax}</td>
@@ -872,12 +890,14 @@ function corporateRitFields() {
 }
 
 function renderCorporateRit() {
-	return pageTitle('Mi RIT', 'Consulta la información registrada de la persona jurídica.')
-		+ section('Datos básicos de la persona jurídica', `<dl class="row g-3 mb-0">${corporateRitFields().map(([label, value]) =>
-			`<div class="col-12 col-sm-6 col-xl-3"><dt class="small text-secondary fw-semibold">${label}</dt><dd class="mb-0 text-break">${icaEscape(value)}</dd></div>`).join('')}</dl>`)
-		+ section('Datos de contacto', emptyState('No hay datos de contacto registrados para esta persona jurídica.'))
-		+ section('Autorizaciones', linkTo('rit-agentes', 'Consultar agentes autorizados', 'btn btn-outline-primary btn-sm'))
-		+ section('Mis roles tributarios', tableBadge('Gran contribuyente', 'primary') + ' ' + tableBadge('Agente retenedor', 'primary'));
+	const fields = corporateRitFields().map(([label, value], index) => {
+		const id = `corporate-rit-field-${index}`;
+		return `<div class="col-12 col-sm-6 col-lg-3"><label class="form-label small mb-1" for="${id}">${icaEscape(label)}</label><input class="form-control form-control-sm bg-body-tertiary" id="${id}" type="text" value="${icaEscape(value)}" disabled></div>`;
+	}).join('');
+	const basicSection = /(<section\b(?=[^>]*\baria-labelledby="basic-personal-data")[^>]*>[\s\S]*?<div class="row g-3">)[\s\S]*?(<\/div>\s*<\/section>)/;
+	const match = existingRitPage.match(basicSection);
+	if (!match) throw new Error('No fue posible encontrar la sección de datos básicos del RIT.');
+	return existingRitPage.replace(basicSection, (_, opening, closing) => opening + fields + closing);
 }
 
 
@@ -885,25 +905,82 @@ function renderCorporateRit() {
 const ritCertificateTaxes = [['vehiculos', 'Impuestos de Vehículos', 'vehicles'], ['ica', 'ICA', 'ica'], ['reteica', 'RETEICA', 'reteica']];
 
 function renderRitCertification() {
+	return pageTitle('Certificación RIT')
+		+ section('Certificación RIT', `<p>Seleccione el tipo de certificación que desea generar.</p>
+			<button class="btn btn-primary" type="button" data-rit-certificate-open aria-haspopup="dialog"><i class="bi bi-download me-2" aria-hidden="true"></i>Solicitar certificación</button>`);
+}
+
+function showRitCertificateModal(trigger) {
 	const availability = registeredTaxAvailability();
 	const taxes = ritCertificateTaxes.filter(([, , key]) => availability[key]).map(([id, label]) => [id, label]);
-	const button = '<i class="bi bi-download me-2" aria-hidden="true"></i>Descargar certificado';
-	return pageTitle('Certificación RIT')
-		+ section('Certificado de inscripción al RIT', `<p>Descargue el certificado que acredita su inscripción en el Registro de Información Tributaria (RIT).</p>
-			<button class="btn btn-primary" type="button" data-rit-registration-download>${button}</button>`)
-		+ section('Certificado por impuesto', `<p>Consulte y descargue el certificado correspondiente a uno de sus impuestos registrados.</p>
-			<form id="ritCertificateForm" class="row g-3 align-items-end"><div class="col-12 col-md-5">
-			<label class="form-label" for="ritCertificateTax">Tipo de impuesto</label>
+	const actions = '<button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit" form="ritCertificateModalForm"><i class="bi bi-download me-2" aria-hidden="true"></i>Descargar certificado</button>';
+	const body = `<form id="ritCertificateModalForm" novalidate>
+		<div class="mb-3"><label class="form-label" for="ritCertificateType">Tipo de certificación</label>
+			${renderSelect('ritCertificateType', [['inscripcion', 'Inscripción al RIT'], ['impuesto', 'Por impuesto']], { value: 'inscripcion', required: true })}
+			<div class="invalid-feedback">Selecciona un tipo de certificación.</div>
+		</div>
+		<div class="mb-3" id="ritCertificateTaxGroup" hidden><label class="form-label" for="ritCertificateTax">Tipo de impuesto</label>
 			${renderSelect('ritCertificateTax', taxes, { prompt: 'Seleccione un impuesto', required: true })}
-			</div><div class="col-12 col-md-auto"><button class="btn btn-primary" type="submit" disabled>${button}</button></div>
-			<div class="col-12" id="ritVehicleCertificateOption" hidden><button type="button" class="btn btn-outline-primary btn-sm" data-rit-vehicle-list>Consultar certificado por vehículo</button></div></form>`)
-		+ '<p class="small text-success d-none" id="ritCertificateDownloadStatus" role="status">El PDF se descargó correctamente.</p>';
+			<div class="invalid-feedback">Selecciona un impuesto.</div>
+		</div>
+		<p class="small text-success d-none mb-0" id="ritCertificateDownloadStatus" role="status">El PDF se descargó correctamente.</p>
+	</form>`;
+	const { modal, instance } = showDetailModal({
+		title: 'Certificación RIT',
+		body,
+		trigger,
+		titleId: 'rit-certificate-modal-title',
+		actions,
+	});
+	modal.id = 'ritCertificateModal';
+	modal.addEventListener('hide.bs.modal', () => {
+		const focusedElement = document.activeElement;
+		if (focusedElement && modal.contains(focusedElement)) focusedElement.blur();
+	});
+
+	const form = modal.querySelector('#ritCertificateModalForm');
+	const type = modal.querySelector('#ritCertificateType');
+	const taxGroup = modal.querySelector('#ritCertificateTaxGroup');
+	const tax = modal.querySelector('#ritCertificateTax');
+	const submit = modal.querySelector('[type="submit"]');
+	tax.disabled = true;
+	const updateCertificateType = () => {
+		const byTax = type.value === 'impuesto';
+		taxGroup.hidden = !byTax;
+		tax.disabled = !byTax;
+		if (!byTax) tax.value = '';
+		submit.disabled = byTax && !tax.checkValidity();
+		modal.querySelector('#ritCertificateDownloadStatus').classList.add('d-none');
+	};
+	type.addEventListener('change', updateCertificateType);
+	tax.addEventListener('change', () => {
+		submit.disabled = !tax.checkValidity();
+		modal.querySelector('#ritCertificateDownloadStatus').classList.add('d-none');
+	});
+	form.addEventListener('submit', event => {
+		event.preventDefault();
+		form.classList.add('was-validated');
+		if (!form.checkValidity()) {
+			form.querySelector(':invalid')?.focus();
+			return;
+		}
+		if (type.value === 'inscripcion') {
+			downloadRitCertificate(undefined, true);
+			return;
+		}
+		const selectedTax = tax.value;
+		if (selectedTax === 'vehiculos') {
+			modal.addEventListener('hidden.bs.modal', () => showRitCertificateList(selectedTax), { once: true });
+			instance.hide();
+			return;
+		}
+		downloadRitCertificate(undefined, false, selectedTax);
+	});
 }
 
 document.addEventListener('click', event => {
-	if (event.target.closest('[data-rit-certificate-open]')) location.hash = 'rit-certificacion';
-	if (event.target.closest('[data-rit-vehicle-list]')) showRitCertificateList();
-	if (event.target.closest('[data-rit-registration-download]')) downloadRitCertificate(undefined, true);
+	const certificateTrigger = event.target.closest('[data-rit-certificate-open]');
+	if (certificateTrigger) showRitCertificateModal(certificateTrigger);
 });
 
 const myVehicle = { plate: 'BMM36', brand: 'Auteco Bajaj', line: 'Pulsar', year: '2008', className: 'Motocicleta', body: 'Sin carrocería', doors: '0', armored: 'No', engine: '180', hasOverdueInvoice: true };
@@ -980,12 +1057,22 @@ function renderDeclaration(id) {
 	const context = new URLSearchParams(window.location.search);
 	if (id === "declaraciones-generar") {
 		if (context.get('origen') === 'inicio') {
+			const requestedProfile = context.get('perfil');
+			if (requestedProfile === 'agente-autorizado') {
+				const company = representedCompanies.find(item => item.id === context.get('empresa'));
+				if (company && activeCompany?.id !== company.id) activeCompany = company;
+				if (activeCompany && profileCurrentRole?.textContent !== 'Agente autorizado') setActiveProfile('Agente autorizado');
+			} else {
+				const dashboardRole = { contribuyente: 'Contribuyente', 'gran-contribuyente': 'Gran contribuyente' }[requestedProfile];
+				if (dashboardRole && profileCurrentRole?.textContent !== dashboardRole) setActiveProfile(dashboardRole);
+			}
 			const record = dashboardDeclarations().find(row => row.declaration === context.get('declaracion'));
 			if (!record) return pageTitle('Detalle de la declaración') + emptyState('No se encontró la declaración solicitada.');
-			const detail = declarationDetailContext(new URLSearchParams({ impuesto: record.tax, vigencia: record.year, objeto: record.object }));
-			if (detail) return renderUnifiedDeclaration({ ...detail, backToDashboard: true });
-			const fields = [['Número de declaración', record.declaration], ['Impuesto', record.tax], ['Objeto tributario', record.object],
-				['Año gravable', record.year], ...(record.period !== '—' ? [['Periodo', record.period]] : []), ['Estado', record.status]];
+			const detail = dashboardDeclarationDetailContext(record);
+			if (detail) return renderUnifiedDeclaration(detail);
+			const profile = profileCurrentRole?.textContent || (taxpayerSession?.requiresObject ? 'Gran contribuyente' : 'Contribuyente');
+			const dashboardFields = declarationDashboardFields(record, profile);
+			const fields = [...dashboardFields, ['Objeto tributario', record.object], ['Año gravable', record.year]];
 			return '<a href="?#inicio" class="btn btn-outline-secondary btn-sm mb-3">Volver a Inicio</a>'
 				+ pageTitle('Detalle de la declaración') + taxDetailGroup('Datos de la declaración', fields);
 		}
@@ -1322,17 +1409,19 @@ function filterRegisteredTaxes(key, reset = false) {
 }
 
 function renderRegisteredIca() {
+	const activeActivities = icaData.activities.filter(item => !item.end).map(item => [
+		icaEscape(item.code), icaEscape(item.name), tableBadge(item.type === 'P' ? 'Principal' : 'Secundaria', item.type === 'P' ? 'info' : 'secondary'),
+		'—', item.start ? icaDate(item.start) : '—', '—',
+	]);
+	const activeEstablishments = icaData.establishments.filter(item => !item.end).map(item => [
+		icaEscape(item.registration), icaEscape(item.name), icaEscape(item.address), icaEscape(item.phone),
+		item.start ? icaDate(item.start) : '—', '—',
+	]);
 	return `<h2 class="h5 mb-4">Impuesto de Industria y Comercio ICA</h2>
 		${taxpayerSession ? '<div class="mb-3">' + linkToTaxDetail('objeto-ica-' + encodeURIComponent(getTaxpayerIdentity().documentNumber), 'ica') + '</div>' : ''}
-		${registeredTaxTable('ica-activities', 'Actividades económicas vigentes', ['Código CIIU', 'Nombre de la actividad económica', 'Tipo', 'Tarifa', 'Fecha de inicio de la actividad', 'Fecha de finalización de la actividad'], [
-			['', '', '', '', '00000000', ''],
-			['4732', 'Comercio al por menor de lubricantes (aceites, grasas), aditivos y productos de limpieza para vehículos automotores', '', '', '04/06/2026', '31/12/9999'],
-		], 'Actividades económicas vigentes')}
+		${registeredTaxTable('ica-activities', 'Actividades económicas vigentes', ['Código CIIU', 'Nombre de la actividad económica', 'Tipo', 'Tarifa', 'Fecha de inicio de la actividad', 'Fecha de finalización de la actividad'], activeActivities, 'Actividades económicas vigentes')}
 		<hr class="my-4">
-		${registeredTaxTable('ica-establishments', 'Establecimientos', ['Matrícula', 'Nombre', 'Dirección', 'Teléfono', 'Fecha de apertura', 'Fecha de cierre'], [
-			['', '', '', '', '00000000', ''],
-			['0', '', '', '', '//', '31/12/9999'],
-		], 'Establecimientos activos')}`;
+		${registeredTaxTable('ica-establishments', 'Establecimientos', ['Matrícula', 'Nombre', 'Dirección', 'Teléfono', 'Fecha de apertura', 'Fecha de cierre'], activeEstablishments, 'Establecimientos activos')}`;
 }
 
 function registeredTaxAvailability() {
@@ -1343,7 +1432,7 @@ function registeredTaxAvailability() {
 		delineacion: !taxpayerSession || hasObjects('delineacion'),
 		sobretasa: Object.keys(fuelSurtaxProfile().periods).length > 0,
 		publicidad: publicityElementsFor(taxpayerSession).length > 0,
-		ica: Boolean(taxpayerSession && icaData.activities.length),
+		ica: Boolean(taxpayerSession && icaData.activities.some(item => !item.end)),
 		reteica: Boolean(taxpayerSession?.requiresObject),
 	};
 }
@@ -1370,7 +1459,7 @@ function renderRegisteredTaxes() {
 	];
 	const enabled = id => availability[id] || (id === 'sobretasa' && taxpayerSession?.requiresObject);
 	const active = tabs.find(([id]) => enabled(id))?.[0];
-	return pageTitle('Impuestos registrados', 'Consulta los impuestos asociados a tu Registro de Informaci?n Tributaria.')
+	return pageTitle('Impuestos registrados', 'Consulta los impuestos asociados a tu Registro de Información Tributaria.')
 		+ `<div class="card border-0 shadow-sm registered-taxes">
 			<div class="card-header bg-white px-3 px-md-4 pt-3 pb-0"><ul class="nav nav-tabs card-header-tabs gap-2" role="tablist" aria-label="Tipo de impuesto">
 			${tabs.map(([id, label]) => `<li class="nav-item" role="presentation"><button class="nav-link px-3 py-3${id === active ? ' active' : ''}" id="registered-${id}-tab"
@@ -1907,13 +1996,13 @@ document.addEventListener("click", (event) => {
 	toggle.setAttribute("aria-label", `${isPassword ? "Ocultar" : "Mostrar"} ${passwordInput.labels[0].textContent.replace("*", "").trim().toLowerCase()}`);
 });
 
-function showRitCertificateList() {
-	const selectedTax = document.getElementById("ritCertificateTax").value;
+function showRitCertificateList(selectedTax = document.getElementById("ritCertificateTax")?.value) {
+	if (!selectedTax) return;
 	if (selectedTax !== "vehiculos") {
-		downloadRitCertificate();
+		downloadRitCertificate(undefined, false, selectedTax);
 		return;
 	}
-	document.getElementById("ritCertificateDownloadStatus").classList.add("d-none");
+	document.getElementById("ritCertificateDownloadStatus")?.classList.add("d-none");
 	const modal = document.createElement("div");
 	modal.className = "modal fade";
 	modal.tabIndex = -1;
@@ -1953,15 +2042,15 @@ function showRitCertificateList() {
 	modal.addEventListener("click", (event) => {
 		const action = event.target.closest("[data-vehicle-download]");
 		if (!action) return;
-		downloadRitCertificate(action.dataset.vehicleDownload || "DEM033");
+		downloadRitCertificate(action.dataset.vehicleDownload || "DEM033", false, selectedTax);
 		instance.hide();
 	});
 	modal.addEventListener("hidden.bs.modal", () => { instance.dispose(); modal.remove(); }, { once: true });
 	instance.show();
 }
 
-function downloadRitCertificate(vehiclePlate, registration = false) {
-	const selectedTax = document.getElementById('ritCertificateTax')?.value;
+function downloadRitCertificate(vehiclePlate, registration = false, taxId) {
+	const selectedTax = taxId || document.getElementById('ritCertificateTax')?.value;
 	const tax = ritCertificateTaxes.find(([id, , key]) => id === selectedTax && registeredTaxAvailability()[key]);
 	if (!registration && !tax) return;
 	const identity = getTaxpayerIdentity();
@@ -1977,7 +2066,7 @@ function downloadRitCertificate(vehiclePlate, registration = false) {
 		`Fecha de generacion: ${new Date().toLocaleDateString("es-CO")}`,
 	];
 	downloadLocalPdf(registration ? 'inscripcion-rit.pdf' : `certificado-rit-${selectedTax}.pdf`, pdfText);
-	document.getElementById("ritCertificateDownloadStatus").classList.remove("d-none");
+	document.getElementById("ritCertificateDownloadStatus")?.classList.remove("d-none");
 }
 
 function downloadLocalPdf(filename, pdfText) {
@@ -2032,15 +2121,6 @@ function downloadLocalDocument(filename, documentBlob) {
 }
 
 document.addEventListener("submit", (event) => {
-	if (event.target.matches("#ritCertificateForm")) {
-		event.preventDefault();
-		const form = event.target;
-		form.classList.add("was-validated");
-		if (!form.checkValidity()) return;
-		downloadRitCertificate();
-		return;
-	}
-
 	if (event.target.matches("[data-query-feedback]")) {
 		event.preventDefault();
 		const form = event.target;
@@ -2059,11 +2139,6 @@ document.addEventListener("submit", (event) => {
 });
 
 document.addEventListener("change", (event) => {
-	if (event.target.id === "ritCertificateTax") {
-		event.target.form.querySelector('[type="submit"]').disabled = !event.target.checkValidity();
-		document.getElementById('ritVehicleCertificateOption').hidden = event.target.value !== 'vehiculos';
-		document.getElementById("ritCertificateDownloadStatus")?.classList.add("d-none");
-	}
 	if (event.target.matches("[name='documentNumber']")) {
 		event.target.setCustomValidity("");
 		event.target.nextElementSibling.textContent = "Ingresa el número de documento.";

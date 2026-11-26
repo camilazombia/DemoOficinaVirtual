@@ -17,7 +17,7 @@ icaData.establishments.forEach(item => {
 });
 let icaTab = 'activities';
 const icaEscape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
-const icaDate = value => value.split('-').reverse().join('/');
+const icaDate = value => value ? value.split('-').reverse().join('/') : '—';
 const icaIndividualData = icaData;
 let icaCorporateData;
 function icaStorageKey() {
@@ -49,7 +49,7 @@ function finishIcaActivity(index) {
  const owner = icaData;
  const session = taxpayerSession;
  const item = owner.activities[index];
- if (!item || item.end || item.type === 'P') return;
+ if (!item || item.end) return;
  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
  icaModal('Finalizar actividad económica', `<form>
   <p>Confirme los datos y defina la fecha de cierre de la actividad.</p>
@@ -78,7 +78,7 @@ function finishIcaActivity(index) {
   date.addEventListener('input', update);
   form.addEventListener('submit', event => {
    event.preventDefault();
-   if (!valid() || item.end || item.type === 'P' || taxpayerSession !== session || icaData !== owner) return;
+   if (!valid() || item.end || taxpayerSession !== session || icaData !== owner) return;
    item.end = date.value;
    try { localStorage.setItem(icaStorageKey(), JSON.stringify(owner)); }
    catch {
@@ -99,11 +99,10 @@ function renderIca() {
   tableBadge(item.type === 'P' ? 'Principal' : 'Secundaria', item.type === 'P' ? 'info' : 'secondary'), '',
   icaDate(item.start), item.end ? icaDate(item.end) : '—'];
  const activities = icaData.activities.flatMap((item, index) => item.end ? [] : [[...activityValues(item),
-  item.type === 'P' ? '<span class="small text-secondary text-nowrap"><i class="bi bi-lock me-1" aria-hidden="true"></i>No se puede finalizar la actividad principal</span>'
-   : `<button type="button" class="btn btn-outline-primary btn-sm" data-ica-finish="${index}" aria-label="Finalizar actividad económica ${icaEscape(item.code)}">Finalizar actividad económica</button>`]]);
+  `<button type="button" class="btn btn-outline-primary btn-sm" data-ica-finish="${index}" title="Finalizar actividad económica" aria-label="Finalizar actividad económica ${icaEscape(item.code)}">Finalizar actividad económica</button>`]]);
  const history = icaData.activities.filter(item => item.end).map(item => [...activityValues(item), tableBadge('Finalizada', 'secondary')]);
  const historyTable = registeredTaxTable('ica-history', 'Historial de actividades económicas', [...activityHeaders, 'Estado'], history);
- const establishments = icaData.establishments.map((item, index) => item.end ? null : [icaEscape(item.registration), icaEscape(item.name), icaEscape(item.address), icaEscape(item.phone), icaDate(item.start), '31/12/9999', `<button type="button" class="btn btn-outline-primary btn-sm px-3 text-nowrap" data-ica-delete="establishments" data-index="${index}" aria-label="Eliminar establecimiento ${icaEscape(item.name)}"><i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar</button>`]).filter(Boolean);
+ const establishments = icaData.establishments.map((item, index) => item.end ? null : [icaEscape(item.registration), icaEscape(item.name), icaEscape(item.address), icaEscape(item.phone), icaDate(item.start), '—', `<button type="button" class="btn btn-outline-primary btn-sm px-3 text-nowrap" data-ica-delete="establishments" data-index="${index}" aria-label="Eliminar establecimiento ${icaEscape(item.name)}"><i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar</button>`]).filter(Boolean);
  const panel = (key, title, description, headers, rows, button) => `<div class="tab-pane fade ${icaTab === key ? 'show active' : ''}" id="ica-${key}" role="tabpanel" aria-labelledby="ica-${key}-tab" tabindex="0"><div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4"><div><h2 class="h5 mb-1">${title}</h2><p class="small text-secondary mb-0">${description}</p></div><button class="btn btn-primary flex-shrink-0" type="button" data-ica-add="${key}"><i class="bi bi-plus-lg me-2" aria-hidden="true"></i>${button}</button></div>${!rows.length && key === 'establishments' ? '<div class="text-center border rounded-3 bg-body-tertiary py-5"><i class="bi bi-shop fs-1 text-secondary" aria-hidden="true"></i><h3 class="h6 mt-3">No existen datos actuales de establecimientos.</h3><p class="small text-secondary mb-0">Agrega tu primer establecimiento para consultar sus datos aquí.</p></div>' : registeredTaxTable(`ica-${key}`, title, headers, rows).replace(/<div class="mb-4">[\s\S]*?<\/div>/, '')}</div>`;
  return `${pageTitle('Impuesto de Industria y Comercio (ICA)', 'Consulta y administra tus actividades económicas y establecimientos.')}<div id="ica-status" class="alert alert-success d-none" role="status"></div><div class="card border-0 shadow-sm registered-taxes"><div class="card-header bg-white px-3 px-md-4 pt-3 pb-0"><ul class="nav nav-tabs card-header-tabs gap-2" role="tablist" aria-label="Información de ICA">${[['activities','Actividades económicas','bi-briefcase',icaData.activities.filter(item => !item.end).length],['establishments','Establecimientos','bi-shop',icaData.establishments.filter(item => !item.end).length]].map(([key,label,icon,count]) => `<li class="nav-item" role="presentation"><button class="nav-link d-flex align-items-center gap-2 px-3 py-3 ${icaTab === key ? 'active' : ''}" id="ica-${key}-tab" type="button" role="tab" data-ica-tab="${key}" data-bs-toggle="tab" data-bs-target="#ica-${key}" aria-controls="ica-${key}" aria-selected="${icaTab === key}">${label}<span class="badge rounded-pill text-bg-light border">${count}</span></button></li>`).join('')}</ul></div><div class="card-body p-3 p-md-4 tab-content">${panel('activities','Actividades económicas vigentes','Actividades registradas y su fecha de inicio.', [...activityHeaders, 'Acciones'], activities,'Agregar actividad').replace(/<\/div>$/, '<hr class="my-4">' + historyTable + '</div>')}${panel('establishments','Establecimientos activos','Información de los establecimientos asociados a tu registro.', ['Matrícula','Nombre','Dirección','Teléfono','Fecha de apertura','Fecha de cierre','Acciones'], establishments,'Agregar establecimiento')}</div></div>`;
 }
@@ -164,7 +163,7 @@ document.addEventListener('click', event => {
  const remove = event.target.closest('[data-ica-delete]');
  if (remove) {
   const key = remove.dataset.icaDelete; const index = Number(remove.dataset.index); const item = icaData[key][index];
-  if (!item || item.end || (key === 'activities' && item.type === 'P')) return;
+  if (!item || item.end) return;
   const isActivity = key === 'activities';
   const label = isActivity ? 'Fecha de finalización' : 'Fecha de cierre';
   const selected = isActivity ? `${item.code} - ${item.name}` : item.registration;
@@ -172,7 +171,7 @@ document.addEventListener('click', event => {
    const form = modal.querySelector('form'); const date = modal.querySelector('#ica-end-date'); const accept = form.querySelector('[type="submit"]');
    date.addEventListener('input', () => { accept.disabled = !date.checkValidity(); });
    form.addEventListener('submit', event => {
-    event.preventDefault(); if (!form.reportValidity() || (key === 'activities' && item.type === 'P')) return;
+    event.preventDefault(); if (!form.reportValidity()) return;
     item.end = date.value; icaTab = key;
     modal.addEventListener('hidden.bs.modal', () => icaRefresh(isActivity ? 'Actividad económica finalizada.' : 'Establecimiento cerrado.'), { once: true }); instance.hide();
    });

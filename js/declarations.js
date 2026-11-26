@@ -41,7 +41,7 @@ function declarationSearchContext(params, session = taxpayerSession) {
 		?? ({ 'impuesto predial': 'predial', 'impuesto de vehículos': 'vehiculos', 'impuestos de vehículos': 'vehiculos',
 			'impuesto de publicidad exterior visual': 'publicidad' })[name];
 	const year = params.get('vigencia') || '';
-	const identifier = tax === 'vehiculos' && session?.requiresObject ? params.get('placa') || params.get('objeto') || '' : '';
+	const identifier = tax === 'vehiculos' && (session?.requiresObject || session?.nit) ? params.get('placa') || params.get('objeto') || '' : '';
 	return { session, tax: tax || '', year: declarationYears().includes(year) ? year : '', identifier };
 }
 
@@ -91,25 +91,50 @@ function mountDeclarationConsultation() {
 		});
 }
 
-function declarationDetailContext(params) {
-	const query = declarationSearchContext(params);
+function declarationDetailContext(params, session = taxpayerSession) {
+	const query = declarationSearchContext(params, session);
 	const object = params.get('objeto');
 	if (!query.session || !object || !query.tax || !query.year) return null;
-	if (query.tax === 'vehiculos' && query.session.requiresObject && query.identifier !== object) return null;
+	if (query.tax === 'vehiculos' && (query.session.requiresObject || query.session.nit) && query.identifier !== object) return null;
 	const record = declarationRecords(query.session, query.tax).find(item => item.cells[0] === object);
 	return record && !record.blocked ? { ...query, object, record } : null;
 }
 
-function declarationDraftFor({ session, tax, year, object, record }) {
+function declarationDashboardFields(record, profile) {
+	return [
+		['Número de declaración', record.declaration],
+		['Impuesto', record.tax],
+		['Perfil', profile],
+		...(record.period && record.period !== '—' ? [['Periodo', record.period]] : []),
+		['Estado', record.status],
+	];
+}
+
+function declarationTaxpayerIdentity(context) {
+	return context.session?.nit
+		? { documentType: 'NIT', documentNumber: context.session.nit, fullName: context.session.name }
+		: getTaxpayerIdentity();
+}
+
+function declarationDraftFor({ session, tax, year, object, record, dashboardStatus }) {
 	const drafts = declarationDrafts.get(session) || new Map();
 	declarationDrafts.set(session, drafts);
 	const key = [tax, year, object].join(':');
-	if (!drafts.has(key)) drafts.set(key, {
-		use: 'initial', base: record.base, rate: record.rate, ownership: 100, exemption: 0, exclusion: 0,
-		voluntary: 0, traffic: 100000, disagree: false, result: null, signers: [], signed: false,
-		submitted: false, paid: false, feedback: '',
-	});
-	return drafts.get(key);
+	if (!drafts.has(key)) {
+		drafts.set(key, {
+			use: 'initial', base: record.base, rate: record.rate, ownership: 100, exemption: 0, exclusion: 0,
+			voluntary: 0, traffic: 100000, disagree: false, result: null, signers: [], signed: false,
+			submitted: false, paid: false, feedback: '',
+		});
+	}
+	const draft = drafts.get(key);
+	if (['Pendiente por firmar', 'Pendiente por presentar'].includes(dashboardStatus)
+		&& draft.dashboardStatus !== dashboardStatus && !draft.submitted) {
+		draft.result = calculateDeclaration(tax, draft, record);
+		draft.signed = dashboardStatus === 'Pendiente por presentar' && Boolean(draft.result);
+		draft.dashboardStatus = dashboardStatus;
+	}
+	return draft;
 }
 
 function calculateDeclaration(tax, draft, record) {
@@ -196,9 +221,12 @@ function declarationDetails(context, draft) {
 function renderUnifiedDeclaration(context) {
 	const { tax, object, year } = context;
 	const draft = declarationDraftFor(context);
-	const identity = getTaxpayerIdentity();
+	const identity = declarationTaxpayerIdentity(context);
 	const title = { predial: 'Declaración Predial', vehiculos: 'Declaración del impuesto de vehículos', publicidad: 'Declaración de Publicidad Exterior' }[tax];
 	const detail = tax === 'vehiculos' ? section('Información del impuesto', '<p>El impuesto sobre vehículos automotores grava la propiedad o posesión de los vehículos matriculados en Bogotá.</p><p class="mb-0">Los propietarios y poseedores lo deben declarar y pagar una vez al año. La información que se presenta proviene de la Secretaría Distrital de Movilidad de Bogotá. Si encuentra alguna inconsistencia, verifique directamente con esta entidad, a través del Consorcio Circulemos Digital.</p>') : '';
+	const obligation = context.dashboardFields?.length
+		? taxDetailGroup('Datos de la obligación', context.dashboardFields)
+		: '';
 	const signers = [[identity.fullName || 'Información del declarante', identity.documentType, identity.documentNumber, '—'], ...draft.signers];
 	const enabled = (action) => declarationActionAllowed(action, draft);
 	const button = (action, label, icon, variant = 'primary') => `<button class="btn btn-${variant} flex-shrink-0" type="button" data-declaration-action="${action}"${enabled(action) ? '' : ' disabled'}><i class="bi bi-${icon} me-2" aria-hidden="true"></i>${label}</button>`;
@@ -212,7 +240,7 @@ function renderUnifiedDeclaration(context) {
 	const back = context.backToDashboard ? '?#inicio' : declarationUrl(context);
 	return `<div data-unified-declaration><a class="btn btn-outline-secondary btn-sm mb-3" data-declaration-navigation href="${icaEscape(back)}"><i class="bi bi-arrow-left me-2" aria-hidden="true"></i>${context.backToDashboard ? 'Volver a Inicio' : 'Volver a la consulta'}</a>`
 		+ pageTitle(title, `${icaEscape(object)} · Año gravable ${icaEscape(year)}`)
-		+ detail + taxDetailGroup('Información del contribuyente', [['Tipo de documento', identity.documentType], ['Número de documento', identity.documentNumber], ['Nombre o razón social', identity.fullName]])
+		+ detail + obligation + taxDetailGroup('Información del contribuyente', [['Tipo de documento', identity.documentType], ['Número de documento', identity.documentNumber], ['Nombre o razón social', identity.fullName]])
 		+ use + declarationDetails(context, draft)
 		+ `<div class="mb-4">${button('calculate', 'Calcular', 'calculator')}</div>`
 		+ section('Firmas', tableMarkup + `<p class="small text-secondary mt-3 mb-2">${draft.signed ? 'Declaración firmada' : 'Puedes firmar con los firmantes existentes o agregar otro después del cálculo.'}</p>` + actions)
@@ -232,16 +260,23 @@ function declarationNotice(draft, message, error = false) {
 	draft.feedback = statusAlert(error ? 'danger' : 'success', message, error ? 'alert' : 'status');
 }
 
+function currentDeclarationContext() {
+	const params = new URLSearchParams(location.search);
+	if (params.get('origen') !== 'inicio') return declarationDetailContext(params);
+	const record = dashboardDeclarations().find(item => item.declaration === params.get('declaracion'));
+	return record ? dashboardDeclarationDetailContext(record) : null;
+}
+
 function refreshUnifiedDeclaration() {
 	const container = document.querySelector('[data-unified-declaration]');
-	const context = declarationDetailContext(new URLSearchParams(location.search));
+	const context = currentDeclarationContext();
 	if (!container || !context) return;
-	container.outerHTML = renderUnifiedDeclaration({ ...context, backToDashboard: new URLSearchParams(location.search).get('origen') === 'inicio' });
+	container.outerHTML = renderUnifiedDeclaration(context);
 	const feedback = document.querySelector('[data-declaration-feedback]');
 	if (feedback?.firstElementChild) feedback.scrollIntoView({ block: 'nearest' });
 }
 
-function addDeclarationSigner(draft, trigger) {
+function addDeclarationSigner(draft, trigger, context) {
 	const fields = [['name', 'Nombre'], ['document', 'No. identificación'], ['card', 'No. tarjeta profesional']];
 	const body = `<form id="declaration-signer-form" class="row g-3">
 		<div class="col-12"><label class="form-label" for="signer-type">Tipo de identificación</label>
@@ -255,7 +290,7 @@ function addDeclarationSigner(draft, trigger) {
 		if (!trigger.isConnected || !declarationActionAllowed('add', draft)) return;
 		const data = new FormData(event.target);
 		const signer = ['name', 'type', 'document', 'card'].map(key => String(data.get(key)).trim());
-		const identity = getTaxpayerIdentity();
+		const identity = declarationTaxpayerIdentity(context);
 		const duplicate = [[identity.fullName, identity.documentType, identity.documentNumber], ...draft.signers].some(row => row[1] === signer[1] && row[2] === signer[2]);
 		if (!signer[0] || !/^[a-z\d-]+$/i.test(signer[2]) || duplicate) {
 			modal.querySelector('[data-signer-error]').textContent = duplicate ? 'Esta persona ya está registrada como firmante.' : 'Ingresa el nombre y un número de identificación válido.';
@@ -271,7 +306,7 @@ function addDeclarationSigner(draft, trigger) {
 document.addEventListener('input', event => {
 	const field = event.target.closest('[data-declaration-value]');
 	if (!field) return;
-	const context = declarationDetailContext(new URLSearchParams(location.search));
+	const context = currentDeclarationContext();
 	if (!context) return;
 	const draft = declarationDraftFor(context);
 	if (draft.submitted) return;
@@ -305,13 +340,13 @@ document.addEventListener('click', event => {
 	}
 	const trigger = event.target.closest('[data-declaration-action]');
 	if (!trigger || trigger.disabled) return;
-	const context = declarationDetailContext(new URLSearchParams(location.search));
+	const context = currentDeclarationContext();
 	if (!context) return;
 	const draft = declarationDraftFor(context);
 	const action = trigger.dataset.declarationAction;
 	if (!declarationActionAllowed(action, draft)) return;
 	const scenario = new URLSearchParams(location.search).get('demo');
-	if (action === 'add') return addDeclarationSigner(draft, trigger);
+	if (action === 'add') return addDeclarationSigner(draft, trigger, context);
 	if (action === 'calculate') {
 		const valid = [...document.querySelectorAll('[data-declaration-value][type="number"]')].every(input => input.reportValidity());
 		draft.result = valid && scenario !== 'declaracion-error-calculo' ? calculateDeclaration(context.tax, draft, context.record) : null;

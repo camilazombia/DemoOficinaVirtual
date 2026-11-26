@@ -42,6 +42,7 @@ function mountQuery(role, search = '', fuel = false) {
   addEventListener(name, handle) { handlers[name] = handle; },
  };
  const timers = new Map();
+ const stored = new Map();
  let nextTimer = 0;
  const window = {
   location: { search },
@@ -49,9 +50,19 @@ function mountQuery(role, search = '', fuel = false) {
   clearTimeout: id => timers.delete(id),
  };
  const context = vm.createContext({
-  window, URLSearchParams, document: { getElementById: id => id === 'fuel-surtax-year' ? year : form }, role,
+  window, URLSearchParams, document: {
+   getElementById: id => id === 'fuel-surtax-year' ? year : form,
+   addEventListener() {},
+  }, role,
   location: window.location, Option: function Option(label, value) { this.label = label; this.value = value; },
-  getTaxpayerIdentity: () => ({ documentType: 'CC', documentNumber: '123' }),
+  getTaxpayerIdentity: () => role === 'Gran contribuyente'
+   ? ({ documentType: 'NIT', documentNumber: '860032115', fullName: 'Centro Diesel' })
+   : ({ documentType: 'CC', documentNumber: '123' }),
+  localStorage: {
+   getItem(key) { return stored.get(key) ?? null; },
+   setItem(key, value) { stored.set(key, value); },
+  },
+  yearOptions: (firstYear, lastYear) => Array.from({ length: lastYear - firstYear + 1 }, (_, index) => String(lastYear - index)),
   taxDetailGroup: (title, fields) => JSON.stringify({ title, fields }),
   renderQueryResults: (target, { rows }) => { target.rows = rows; },
   paymentHistoryExamples: { predial: { rows: [] } },
@@ -77,6 +88,12 @@ function mountQuery(role, search = '', fuel = false) {
     timers.delete(id);
     callback();
    }
+  },
+  registerFuelSurtax(yearValue, periodValue, basic) {
+   vm.runInContext(`saveFuelSurtaxRecord(${JSON.stringify(yearValue)}, ${JSON.stringify(periodValue)}, ${JSON.stringify(basic)})`, context);
+  },
+  storedFuelSurtax() {
+   return JSON.parse(stored.get('hacienda-sobretasa-v1:860032115') || '{}');
   },
  };
 }
@@ -108,6 +125,16 @@ test('Sobretasa conserva aislados los registros del escenario de consulta', () =
  assert.equal(query.button.disabled, true);
  assert.match(query.status.innerHTML, /No hay vigencias disponibles/);
  assert.equal(query.results.rows.length, 0);
+});
+
+test('Gran contribuyente puede registrar periodos de ACPM y el almacenamiento evita duplicados', () => {
+ const query = mountQuery('Gran contribuyente', '', true);
+ query.registerFuelSurtax('2026', '02', { address: 'CL 1 2 3', tanks: 2 });
+ const stored = query.storedFuelSurtax();
+ assert.deepEqual(stored.years['2026'], [['02', 'Febrero']]);
+ assert.equal(stored.periods['2026-02'].basic.address, 'CL 1 2 3');
+ assert.deepEqual(stored.periods['2026-02'].representatives, []);
+ assert.throws(() => query.registerFuelSurtax('2026', '02', {}), /Ya existe información registrada/);
 });
 
 test('Contribuyente consulta todos sus predios coincidentes sin ingresar un CHIP', () => {
