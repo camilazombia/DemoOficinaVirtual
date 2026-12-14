@@ -5,7 +5,7 @@ const invoiceExamples = [
 ];
 const paymentCertificationExamples = [
 	{ tax: 'vehiculos', object: taxpayerHomeObjects.vehiculos[1], brand: 'BMW', year: '2026', reference: '0000026031822608', amount: 1072000 },
-	...taxpayerDocumentExamples.filter(record => record.tax === 'predial' || record.object === taxpayerHomeObjects.vehiculos[0]).map(record => ({
+	...taxpayerDocumentExamples.map(record => ({
 		...record, amount: Number(record.total.replace(/\D/g, '')),
 	})),
 ];
@@ -261,19 +261,56 @@ function runBillingDownload(button, status, { loading, success, error, download,
 	}, 180);
 }
 
+const certificationTaxes = [
+	['predial', 'Impuesto Predial Unificado'],
+	['vehiculos', 'Impuesto Vehículos Automotores'],
+	['publicidad', 'Impuesto a la Publicidad Exterior Visual'],
+];
+
+function certificationPayments({ tax, year, identifier }) {
+	if (tax === 'publicidad') {
+		// El catálogo contiene las vallas. Los pagos son de demostración.
+		if (!['2025', '2026'].includes(year)) return [];
+		return publicityExampleElements.map((element, index) => ({
+			tax, year, object: element.resolution, type: publicityTypeLabel(element),
+			reference: `PEV${year}${String(index + 1).padStart(5, '0')}`,
+			amount: (element.kind === 'vehicle' ? 680000 : 1150000) + index * 25000,
+		}));
+	}
+	return paymentCertificationExamples.filter(record => record.tax === tax && record.year === year
+		&& (!identifier || record.object === identifier));
+}
+
+function mountPaymentCertifications() {
+	// Ambos perfiles consultan el mismo catálogo de pagos del prototipo.
+	mountTaxpayerQuery('taxpayer-documents', certificationPayments,
+		(target, records, query) => renderPaymentCertificationResults(target, records, query.tax), {
+			propertyRows: paymentCertificationExamples.filter(record => record.tax === 'predial')
+				.map(record => [record.object, record.registration]),
+			canConsult: (session, tax, identifier) => session === taxpayerSession
+				&& paymentCertificationExamples.some(record => record.tax === tax && record.object === identifier),
+			emptyMessage: 'No se encontraron pagos para los filtros seleccionados.',
+		});
+}
+
 function renderPaymentCertificationResults(target, records, tax) {
 	const identity = getTaxpayerIdentity();
-	const headers = ['Tipo de documento', 'Número de documento', 'Periodo', 'Referencia', 'Importe', 'Moneda', 'Acciones'];
-	const rows = records.map(record => [
-		icaEscape(record.documentType || identity.documentType || '—'), icaEscape(record.documentNumber || identity.documentNumber || '—'), record.period || record.year,
-		record.reference, record.amount, 'COP', record.reference,
-	]);
+	const predial = tax === 'predial';
+	const headers = predial
+		? ['CHIP', 'Matrícula inmobiliaria', 'Referencia de pago', 'Dirección del predio', 'Año gravable', 'Fecha de pago', 'Total del pago', 'Acciones']
+		: [...(tax === 'publicidad' ? publicityHeaders : ['Placa', 'Marca']), 'Periodo', 'Referencia', 'Valor del pago', 'Moneda', 'Acciones'];
+	const action = headers.length - 1;
+	const amount = predial ? 6 : 4;
+	const rows = records.map(record => predial
+		? [record.object, record.registration, record.reference, record.description, record.year, record.date, record.amount, record.reference]
+		: [record.object, tax === 'publicidad' ? record.type : record.brand, record.period || record.year, record.reference, record.amount, 'COP', record.reference]);
 	renderQueryResults(target, {
 		id: 'payment-certification-table', title: 'Resultados',
-		headers, rows, alignRight: 4, unsortable: [6],
+		headers, rows, alignRight: amount, unsortable: [action],
+		sortValue: (cell, index) => predial && index === 5 ? cell.split('/').reverse().join('') : cell,
 		formatCell(cell, index) {
-			if (index === 6) return `<button type="button" class="btn btn-outline-primary btn-sm px-3 text-nowrap" data-cert-payment="${cell}" aria-label="Descargar certificación del pago ${cell}"><i class="bi bi-download me-1" aria-hidden="true"></i>Descargar</button>`;
-			return index === 4 ? billingAmount.format(cell) : cell;
+			if (index === action) return `<button type="button" class="btn btn-outline-primary btn-sm px-3 text-nowrap" data-cert-payment="${cell}" aria-label="Descargar certificación del pago ${cell}"><i class="bi bi-download me-1" aria-hidden="true"></i>Descargar</button>`;
+			return index === amount ? (predial ? '$ ' : '') + billingAmount.format(cell) : icaEscape(cell);
 		},
 	});
 	const results = target.lastElementChild;
@@ -290,8 +327,9 @@ function renderPaymentCertificationResults(target, records, tax) {
 			download: () => downloadLocalPdf(`certificacion-pago-prueba-${record.reference}.pdf`, [
 				'Certificación de pago de prueba', 'Documento sin validez oficial.',
 				`${identity.fullName} · ${record.documentType || identity.documentType} ${record.documentNumber || identity.documentNumber}`,
-				taxDisplayName(tax), record.object, `Periodo: ${record.period || record.year}`,
-				`Referencia: ${record.reference}`, `Valor del pago: ${billingAmount.format(record.amount)} COP`,
+				certificationTaxes.find(([key]) => key === tax)[1],
+				...rows[records.indexOf(record)].slice(0, action).map((cell, index) =>
+					`${headers[index]}: ${index === amount ? billingAmount.format(cell) + ' COP' : cell}`),
 			]),
 		});
 	});

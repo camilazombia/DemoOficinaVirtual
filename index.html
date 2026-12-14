@@ -10,7 +10,7 @@
     <!-- Bootstrap 5 -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
-    <link href="css/styles.css?v=acciones-tablas" rel="stylesheet">
+    <link href="css/styles.css?v=rit-pagos-20261214" rel="stylesheet">
 </head>
 <body class="bg-body">
     <aside class="offcanvas offcanvas-end rounded-start-4" tabindex="-1" id="notificationPanel" aria-labelledby="notificationPanelTitle">
@@ -182,6 +182,49 @@
                             </div>
                         </section>
 
+                        <section class="bg-white border rounded-3 p-3 p-md-4 mb-4" aria-labelledby="rit-demographics">
+                            <h2 class="h6 fw-semibold text-body border-bottom pb-2 mb-2" id="rit-demographics">Información sociodemográfica</h2>
+                            <div class="row gx-3 gy-4">
+                                <div class="col-12 col-lg-4">
+                                    <label class="form-label small mb-1" for="rit-demo-gender">¿Con qué género se identifica?</label>
+                                    <select class="form-select" id="rit-demo-gender"><option value="">Seleccione</option>
+                                        <option>Femenino</option><option>Masculino</option><option>No binario</option><option>Otro</option><option>Prefiero no responder</option>
+                                    </select>
+                                </div>
+                                <div class="col-12 col-lg-4">
+                                    <label class="form-label small mb-1" for="rit-demo-sex">¿Cuál fue el sexo asignado al nacer?</label>
+                                    <select class="form-select" id="rit-demo-sex"><option value="">Seleccione</option>
+                                        <option>Femenino</option><option>Masculino</option><option>Intersexual</option><option>Prefiero no responder</option>
+                                    </select>
+                                </div>
+                                <div class="col-12 col-lg-4">
+                                    <label class="form-label small mb-1" for="rit-demo-education">¿Cuál es su nivel educativo?</label>
+                                    <select class="form-select" id="rit-demo-education"><option value="">Seleccione</option>
+                                        <option>Ninguno</option><option>Primaria</option><option>Secundaria</option><option>Media</option>
+                                        <option>Técnica profesional</option><option>Tecnológica</option><option>Universitaria</option><option>Posgrado</option><option>Prefiero no responder</option>
+                                    </select>
+                                </div>
+                                <div class="col-12 col-lg-4">
+                                    <label class="form-label small mb-1" for="rit-demo-occupation">¿Cuál es su ocupación principal?</label>
+                                    <select class="form-select" id="rit-demo-occupation"><option value="">Seleccione</option>
+                                        <option>Empleado(a)</option><option>Independiente</option><option>Estudiante</option><option>Trabajo del hogar</option><option>Pensionado(a)</option><option>Desempleado(a)</option><option>Otra</option><option>Prefiero no responder</option>
+                                    </select>
+                                </div>
+                                <fieldset class="col-12" id="rit-population">
+                                    <legend class="float-none small mb-3">¿Se reconoce como parte de alguno de los siguientes grupos poblacionales?</legend>
+                                    <div class="d-flex flex-wrap gap-3 p-2">
+                                        <label class="d-flex align-items-start gap-2 small"><input class="form-check-input mt-1 flex-shrink-0" type="checkbox" id="rit-demo-lgbtiq">Persona LGBTIQ+</label>
+                                        <label class="d-flex align-items-start gap-2 small"><input class="form-check-input mt-1 flex-shrink-0" type="checkbox" id="rit-demo-disability">Persona con discapacidad</label>
+                                        <label class="d-flex align-items-start gap-2 small"><input class="form-check-input mt-1 flex-shrink-0" type="checkbox" id="rit-demo-indigenous">Pueblo indígena</label>
+                                        <label class="d-flex align-items-start gap-2 small"><input class="form-check-input mt-1 flex-shrink-0" type="checkbox" id="rit-demo-afro">Comunidad afrodescendiente, negra, raizal o palenquera</label>
+                                        <label class="d-flex align-items-start gap-2 small"><input class="form-check-input mt-1 flex-shrink-0" type="checkbox" id="rit-demo-rom">Pueblo Rom (gitano)</label>
+                                        <label class="d-flex align-items-start gap-2 small"><input class="form-check-input mt-1 flex-shrink-0" type="checkbox" id="rit-demo-none" data-exclusive>Ninguno de los anteriores</label>
+                                        <label class="d-flex align-items-start gap-2 small"><input class="form-check-input mt-1 flex-shrink-0" type="checkbox" id="rit-demo-decline" data-exclusive>Prefiero no responder</label>
+                                    </div>
+                                </fieldset>
+                            </div>
+                        </section>
+
                         <section class="bg-white border rounded-3 p-3 p-md-4 mb-4" aria-labelledby="contact-data">
                             <h2 class="h6 fw-semibold text-body border-bottom pb-2 mb-3" id="contact-data">Datos de contacto</h2>
                             <div class="address-card mb-3">
@@ -338,23 +381,23 @@
         </div>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
-    <script src="js/agent-flow.js?v=20261124-documentos"></script>
+    <script src="js/agent-flow.js?v=rit-pagos-20261214"></script>
     <script src="js/ica.js?v=20261119-textos"></script>
     <script src="js/predial-declaration.js?v=fichas-impuestos"></script>
     <script src="js/procedure-tracking.js?v=menu-directo"></script>
     <script src="js/multipayment-certification.js?v=20261117-bootstrap"></script>
     <script src="js/payment-history.js?v=objetos-tributarios"></script>
     <script src="js/notary-service.js?v=placas"></script>
-    <script src="js/table-pagination.js"></script>
+    <script src="js/table-pagination.js?v=rit-pagos-20261214"></script>
     <script src="js/selection-action-bar.js"></script>
     <script src="js/query-results.js?v=secciones-impuestos"></script>
     <script src="js/notary-obligations.js?v=impuestos"></script>
     <script src="js/date-range-picker.js"></script>
     <script src="js/dealer-service.js"></script>
     <script src="js/dealer-references.js"></script>
-    <script src="js/taxpayer-queries.js?v=declaraciones-unificadas"></script>
+    <script src="js/taxpayer-queries.js?v=rit-pagos-20261214"></script>
     <script src="js/obligations.js?v=seleccion-tablas"></script>
-    <script src="js/taxpayer-billing.js?v=fichas-impuestos"></script>
+    <script src="js/taxpayer-billing.js?v=rit-pagos-20261214"></script>
     <script src="js/multipay.js?v=seleccion-tablas"></script>
     <script src="js/invoice-rit.js?v=nombres-apellidos"></script>
     <script src="js/payment-plan-rop.js"></script>
@@ -363,8 +406,8 @@
     <script src="js/publicity-tax.js?v=secciones-impuestos"></script>
     <script src="js/fuel-surtax.js?v=declaracion-sobretasa"></script>
     <script src="js/pending-obligations.js?v=publicidad-exterior"></script>
-    <script src="js/declarations.js?v=agente-detalle-declaracion"></script>
-    <script src="js/script.js?v=agente-detalle-declaracion"></script>
+    <script src="js/declarations.js?v=rit-pagos-20261214"></script>
+    <script src="js/script.js?v=rit-pagos-20261214"></script>
     <script src="js/table-sort.js?v=declaraciones-unificadas"></script>
     <script src="js/table-actions.js?v=declaraciones-unificadas"></script>
 </body>

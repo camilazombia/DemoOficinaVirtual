@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = readFileSync(resolve(__dirname, '../js/taxpayer-queries.js'), 'utf8');
 const fuelSource = readFileSync(resolve(__dirname, '../js/fuel-surtax.js'), 'utf8');
 
-function mountQuery(role, search = '', fuel = false) {
+function mountQuery(role, search = '', fuel = false, certificates = false) {
  const classes = () => {
   const values = new Set();
   return {
@@ -29,6 +29,8 @@ function mountQuery(role, search = '', fuel = false) {
  };
  const tax = { value: fuel ? 'sobretasa' : 'predial' };
  const year = { value: '' };
+ const propertySearch = { classList: classes() };
+ const propertyType = { name: 'propertyType', value: 'chip' };
  const period = { value: '', options: [{}], parentElement: { classList: classes() }, add(option) { this.options.push(option); } };
  const button = {};
  const elements = {
@@ -36,7 +38,7 @@ function mountQuery(role, search = '', fuel = false) {
  };
  const field = { querySelector: selector => elements[selector], classList: classes() };
  const form = {
-  isConnected: true, elements: { tax, object, year, period }, classList: classes(), nextElementSibling: status,
+  isConnected: true, elements: { tax, object, year, period, propertySearch, propertyType }, classList: classes(), nextElementSibling: status,
   querySelector: selector => selector === '[data-taxpayer-field]' ? field : button,
   checkValidity: () => object.validity.valid && (!fuel || Boolean(year.value && period.value)),
   addEventListener(name, handle) { handlers[name] = handle; },
@@ -68,7 +70,20 @@ function mountQuery(role, search = '', fuel = false) {
   paymentHistoryExamples: { predial: { rows: [] } },
   emptyState: message => message, statusAlert: (_, message) => message, loadingState: message => message,
  });
- vm.runInContext(fuel ? source + fuelSource + 'taxpayerSession = taxpayerSessions[role]; mountFuelSurtax();' : source + `
+ if (certificates) {
+  const billing = readFileSync(resolve(__dirname, '../js/taxpayer-billing.js'), 'utf8');
+  const publicity = readFileSync(resolve(__dirname, '../js/publicity-tax.js'), 'utf8');
+  const downloadStatus = { dataset: {}, isConnected: true };
+  results.lastElementChild = {
+   insertAdjacentHTML() {},
+   querySelector: () => downloadStatus,
+   addEventListener(name, handle) { handlers[name] = handle; },
+  };
+  context.renderQueryResults = (target, options) => Object.assign(target, options);
+  context.icaEscape = String;
+  context.downloadLocalPdf = (name, lines) => { results.pdf = { name, lines }; };
+  vm.runInContext([source, billing, publicity, "taxpayerSession = taxpayerSessions[role]; mountTaxpayerDocuments('documentos-pago');"].join('\n'), context);
+ } else vm.runInContext(fuel ? source + fuelSource + 'taxpayerSession = taxpayerSessions[role]; mountFuelSurtax();' : source + `
   taxpayerSession = taxpayerSessions[role];
   mountTaxpayerQuery('test', query => [
    ['predial', 'AAA0012MOYN'], ['predial', 'AAA0000XRYX'], ['vehiculos', 'JWT71D'],
@@ -77,12 +92,14 @@ function mountQuery(role, search = '', fuel = false) {
   (target, rows) => { target.rows = rows; });
  `, context);
  return {
-  field, button, object, status, results, year, period,
+  field, button, object, status, results, year, period, propertySearch,
+  choose(value) { propertyType.value = value; handlers.input({ target: propertyType }); },
   changeYear(value) { year.value = value; handlers.input({ target: year }); },
   changePeriod(value) { period.value = value; handlers.input({ target: period }); },
   type(value) { object.value = value; handlers.input({ target: object }); },
   changeTax(value) { tax.value = value; handlers.input({ target: tax }); },
   submit() { handlers.submit({ preventDefault() {} }); },
+  download(reference) { handlers.click({ target: { closest: () => ({ dataset: { certPayment: reference } }) } }); },
   flush() {
    for (const [id, callback] of timers) {
     timers.delete(id);
@@ -96,6 +113,62 @@ function mountQuery(role, search = '', fuel = false) {
    return JSON.parse(stored.get('hacienda-sobretasa-v1:860032115') || '{}');
   },
  };
+}
+
+for (const role of ['Contribuyente', 'Gran contribuyente']) {
+ test('Certificaciones de pago cambia filtros, columnas y PDF para ' + role, () => {
+  const query = mountQuery(role, '', false, true);
+  const results = query.results;
+  function verify(headers, first, reference) {
+   query.submit();
+   query.flush();
+   assert.equal(results.headers.join('|'), headers + '|Acciones');
+   assert.equal(results.rows[0][0], first);
+   for (const row of results.rows) {
+    assert.equal(row.length, results.headers.length);
+    assert.match(results.formatCell(row.at(-1), row.length - 1), />Descargar<\/button>/);
+   }
+   query.download(reference);
+   query.flush();
+   assert.ok(results.pdf.name.includes(reference));
+   assert.ok(results.pdf.lines.some(line => line.includes(first)));
+  }
+  query.changeYear('2026');
+  query.changeTax('predial');
+  const large = role === 'Gran contribuyente';
+  assert.equal(query.propertySearch.disabled, !large);
+  assert.equal(query.propertySearch.classList.contains('d-none'), !large);
+  assert.equal(query.field.classList.contains('d-none'), !large);
+  assert.equal(query.object.required, large);
+  assert.equal(query.button.disabled, large);
+  const property = 'CHIP|Matrícula inmobiliaria|Referencia de pago|Dirección del predio|Año gravable|Fecha de pago|Total del pago';
+  if (large) {
+   query.type('AAA0012MOYN');
+   verify(property, 'AAA0012MOYN', '100000047309');
+   query.choose('registration');
+   query.type('050S-40156590');
+  }
+  verify(property, 'AAA0012MOYN', '100000047309');
+  query.changeTax('vehiculos');
+  assert.equal(results.rows.length, 0);
+  assert.equal(query.propertySearch.disabled, true);
+  assert.equal(query.object.disabled, role === 'Contribuyente');
+  assert.equal(query.button.disabled, role === 'Gran contribuyente');
+  if (role === 'Gran contribuyente') query.type('MCU235');
+  verify('Placa|Marca|Periodo|Referencia|Valor del pago|Moneda', 'MCU235', '0000026031822608');
+  assert.equal(results.rows.length, role === 'Contribuyente' ? 2 : 1);
+  query.changeTax('publicidad');
+  assert.equal(query.year.value, '2026');
+  assert.equal(query.object.disabled, true);
+  verify('Número de resolución|Tipo de valla|Periodo|Referencia|Valor del pago|Moneda', 'RES202101843', 'PEV202600001');
+  assert.equal(results.rows[0][1], 'Valla Tubular Comercial');
+  assert.equal(results.rows[2][1], 'Valla Vehículos');
+  query.changeYear('2019');
+  query.submit();
+  query.flush();
+  assert.equal(results.rows.length, 0);
+  assert.match(query.status.innerHTML, /No se encontraron pagos/);
+ });
 }
 
 test('Sobretasa inicia en octubre de 2026 y descarta resultados al cambiar la vigencia', () => {
@@ -135,6 +208,34 @@ test('Gran contribuyente puede registrar periodos de ACPM y el almacenamiento ev
  assert.equal(stored.periods['2026-02'].basic.address, 'CL 1 2 3');
  assert.deepEqual(stored.periods['2026-02'].representatives, []);
  assert.throws(() => query.registerFuelSurtax('2026', '02', {}), /Ya existe información registrada/);
+});
+
+test('Gran contribuyente alterna entre CHIP y matrícula sin perder la vigencia', () => {
+ const query = mountQuery('Gran contribuyente');
+ query.changeYear('2026');
+ query.type('AAA0012MOYN');
+ query.submit();
+ query.choose('registration');
+ query.flush();
+ assert.equal(query.results.rows.length, 0);
+ assert.equal(query.year.value, '2026');
+ assert.equal(query.object.value, '');
+ query.type('AAA0012MOYN');
+ assert.equal(query.button.disabled, true);
+ query.type('050s-40156590');
+ assert.equal(query.button.disabled, false);
+ query.submit();
+ query.flush();
+ assert.equal(query.results.rows[0][1], 'AAA0012MOYN');
+ query.type('050S99999999');
+ query.submit();
+ query.flush();
+ assert.equal(query.results.rows.length, 0);
+ query.choose('chip');
+ assert.equal(query.button.disabled, true);
+ query.changeTax('vehiculos');
+ assert.equal(query.propertySearch.disabled, true);
+ assert.equal(mountQuery('Contribuyente').propertySearch.disabled, true);
 });
 
 test('Contribuyente consulta todos sus predios coincidentes sin ingresar un CHIP', () => {

@@ -181,7 +181,7 @@ test('certificaciones conserva la referencia completa y limita la descarga a una
   runBillingDownload(button, status, options);
   runBillingDownload(button, status, options);`, context);
  assert.equal(config.rows[0][3], '0000026031822608');
- assert.deepEqual(Array.from(config.rows[0].slice(0, 2)), ['CC', '1000000001']);
+ assert.deepEqual(Array.from(config.rows[0].slice(0, 2)), ['MCU235', 'BMW']);
  assert.equal(config.alignRight, 4);
  assert.equal(config.formatCell(1072000, 4), '1.072.000');
  assert.match(config.formatCell(config.rows[0][6], 6), /data-cert-payment="0000026031822608".*>Descargar<\/button>/);

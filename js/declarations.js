@@ -41,13 +41,14 @@ function declarationSearchContext(params, session = taxpayerSession) {
 		?? ({ 'impuesto predial': 'predial', 'impuesto de vehículos': 'vehiculos', 'impuestos de vehículos': 'vehiculos',
 			'impuesto de publicidad exterior visual': 'publicidad' })[name];
 	const year = params.get('vigencia') || '';
-	const identifier = tax === 'vehiculos' && (session?.requiresObject || session?.nit) ? params.get('placa') || params.get('objeto') || '' : '';
+	const identifier = tax === 'predial' && session?.requiresObject ? params.get('chip') || ''
+		: tax === 'vehiculos' && (session?.requiresObject || session?.nit) ? params.get('placa') || params.get('objeto') || '' : '';
 	return { session, tax: tax || '', year: declarationYears().includes(year) ? year : '', identifier };
 }
 
 function declarationUrl(query, object) {
 	const params = new URLSearchParams({ impuesto: query.tax, vigencia: query.year });
-	if (query.identifier) params.set('placa', query.identifier);
+	if (query.identifier) params.set(query.tax === 'predial' ? 'chip' : 'placa', query.identifier);
 	if (object) params.set('objeto', object);
 	return '?' + params + '#' + declarationRoute;
 }
@@ -67,7 +68,8 @@ function mountDeclarationConsultation() {
 	if (!form) return;
 	form.elements.tax.value = query.tax;
 	const canConsult = (session, tax, object) => declarationRecords(session, tax).some(record => record.cells[0] === object);
-	const restored = query.tax && query.year && (query.tax !== 'vehiculos' || !query.session.requiresObject || canConsult(query.session, query.tax, query.identifier)) ? query : undefined;
+	const needsObject = query.session.requiresObject && ['vehiculos', 'predial'].includes(query.tax);
+	const restored = query.tax && query.year && (!needsObject || canConsult(query.session, query.tax, query.identifier)) ? query : undefined;
 	mountTaxpayerQuery(form.id, ({ session, tax, identifier }) => declarationRecords(session, tax).filter(record => !identifier || record.cells[0] === identifier),
 		(target, records, criteria) => {
 			const headers = declarationHeaders[criteria.tax];
@@ -86,7 +88,8 @@ function mountDeclarationConsultation() {
 				},
 			});
 		}, {
-			canConsult, restored, objectFilters: taxpayerSession.requiresObject ? { vehiculos: taxpayerObjectRules.vehiculos } : {},
+			canConsult, restored, propertyRows: declarationProperties.map(record => record.cells),
+			objectFilters: taxpayerSession.requiresObject ? { vehiculos: taxpayerObjectRules.vehiculos, predial: taxpayerObjectRules.predial } : {},
 			loadingMessage: 'Consultando objetos tributarios…',
 		});
 }

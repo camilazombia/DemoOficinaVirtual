@@ -53,26 +53,36 @@ function taxpayerQueryForm(id, { taxes = taxpayerTaxes, tax, year = '', extra = 
 	const taxControl = tax
 		? `<input type="hidden" name="tax" value="${tax}">`
 		: `<div class="col-12 col-md-4"><label class="form-label" for="${id}-tax">Impuesto${taxPrompt ? ' <span class="text-danger" aria-hidden="true">*</span>' : ''}</label>${renderSelect(`${id}-tax`, taxes, { value: taxPrompt ? '' : taxes[0][0], prompt: taxPrompt, required: true, name: 'tax' })}</div>`;
-	const filters = `<form id="${id}" novalidate>
-		<div class="row g-3 mb-3">${taxControl}${year}${extra}
-			<div data-taxpayer-field class="col-12 col-md-4 d-none">
+	const myProperty = id === 'my-object' && tax === 'predial' && taxpayerSession?.requiresObject;
+	const objectField = `<div data-taxpayer-field class="${myProperty ? 'property-criteria' : 'col-12 col-md-4'} d-none">
 				<label class="form-label" for="${id}-object"><span data-taxpayer-label></span> <span class="text-danger" aria-hidden="true">*</span></label>
 				<input class="form-control" id="${id}-object" name="object" autocomplete="off" aria-describedby="${id}-help ${id}-error" disabled>
 				<div id="${id}-error" class="invalid-feedback"></div>
 				<div id="${id}-help" class="form-text"></div>
-			</div>
-		</div>
-		${queryActions(buttonText, resetText)}
+			</div>`;
+	const identification = propertyIdentificationOptions({
+		prefix: id, classes: myProperty ? 'property-criteria' : 'col-12 col-md-4',
+	}) + objectField;
+	const filters = `<form id="${id}" novalidate>
+		${myProperty
+			? `<div class="property-search d-flex flex-wrap gap-3 border-bottom pb-3">${taxControl}${identification}${queryActions(buttonText, resetText)}</div>`
+			: `<div class="row g-3 mb-3 taxpayer-filters">${taxControl}${year}${extra}${identification}</div>${queryActions(buttonText, resetText)}`}
 	</form><div data-taxpayer-status class="mt-3" aria-live="polite" aria-atomic="true">${initialStatus}</div>`;
 	return (sectionTitle ? section(sectionTitle, filters) : filters) + '<div data-taxpayer-results></div>';
 }
 
-function mountTaxpayerQuery(id, findRows, renderResults, { initial = false, alternateField, yearsForTax, initialStatus = '', loadingMessage, pendingIntegration, restored, objectFilters, canConsult = taxpayerCanConsult, emptyMessage, errorMessage } = {}) {
+function mountTaxpayerQuery(id, findRows, renderResults, { initial = false, alternateField, yearsForTax, initialStatus = '', loadingMessage, pendingIntegration, restored, objectFilters, propertyRows = taxpayerPredialRows, canConsult = taxpayerCanConsult, emptyMessage, errorMessage } = {}) {
 	const form = document.getElementById(id);
 	if (!form) return;
 	const session = taxpayerSession;
 	const tax = form.elements.tax;
 	const object = form.elements.object;
+	const { propertySearch, propertyType } = form.elements;
+	const byRegistration = () => propertySearch && !propertySearch.disabled && propertyType.value === 'registration';
+	const identifierValue = () => {
+		const value = object.value.trim().toUpperCase();
+		return byRegistration() ? value.replace(/[\s-]/g, '') : value;
+	};
 	const field = form.querySelector('[data-taxpayer-field]');
 	const feedback = field.querySelector('.invalid-feedback');
 	const button = form.querySelector('[type="submit"]');
@@ -90,9 +100,9 @@ function mountTaxpayerQuery(id, findRows, renderResults, { initial = false, alte
 			input.disabled = !needed || !form.elements.year.value || Boolean(alternateField.optionsForYear && input.options.length === 1);
 			input.parentElement.classList.toggle('d-none', !needed);
 		}
-		const identifier = object.value.trim().toUpperCase();
+		const identifier = identifierValue();
 		const invalid = rule && (identifier || !rule.optional) && !new RegExp(`^(?:${rule.pattern})$`).test(identifier);
-		object.setCustomValidity(invalid ? (identifier ? rule.invalid : object.placeholder) : '');
+		object.setCustomValidity(invalid ? (identifier ? rule.invalid : `Ingresa ${rule.subject}.`) : '');
 		feedback.textContent = object.validationMessage;
 		button.disabled = Boolean(pending) || !form.checkValidity();
 	}
@@ -115,19 +125,29 @@ function mountTaxpayerQuery(id, findRows, renderResults, { initial = false, alte
 		input.value = '';
 	}
 
-	function syncFields() {
+	function syncFields(typeChanged = false) {
 		clearResults();
 		form.classList.remove('was-validated');
 		object.classList.remove('is-invalid');
 		object.removeAttribute('aria-invalid');
 		rule = objectFilters ? objectFilters[tax.value] : session.requiresObject ? taxpayerObjectRules[tax.value] : undefined;
+		const property = Boolean(rule && tax.value === 'predial' && session.requiresObject);
+		if (propertySearch) {
+			propertySearch.disabled = !property;
+			propertySearch.classList.toggle('d-none', !property);
+			if (!typeChanged) propertyType.value = 'chip';
+		}
+		if (byRegistration()) rule = {
+			optional: rule.optional, label: 'Matrícula inmobiliaria', subject: 'la matrícula inmobiliaria',
+			pattern: '[0-9]{3}[A-Z][0-9]+', invalid: 'Revisa la matrícula. Ejemplo: 050S40156590.',
+		};
 		field.classList.toggle('d-none', !rule);
 		object.value = '';
 		object.required = Boolean(rule && !rule.optional);
 		object.disabled = !rule;
 		const requiredMark = field.querySelector('[aria-hidden="true"]');
 		if (requiredMark) requiredMark.hidden = !object.required;
-		if (yearsForTax) {
+		if (!typeChanged && yearsForTax) {
 			const year = form.elements.year;
 			const years = yearsForTax(tax.value);
 			year.innerHTML = '<option value="" selected disabled>Selecciona el año</option>' + years.map(value => `<option value="${value}">${value}</option>`).join('');
@@ -136,14 +156,20 @@ function mountTaxpayerQuery(id, findRows, renderResults, { initial = false, alte
 		if (rule) {
 			field.querySelector('[data-taxpayer-label]').textContent = rule.label;
 			object.placeholder = `Ingresa ${rule.subject}.`;
-			field.querySelector('.form-text').textContent = `Ingresa ${rule.subject} que deseas consultar.`;
+			field.querySelector('.form-text').textContent = property
+				? (byRegistration() ? 'Ejemplo: 050S40156590. Puedes incluir el guion.' : 'Ejemplo: AAA0012MOYN.')
+				: `Ingresa ${rule.subject} que deseas consultar.`;
+			if (property && id === 'my-object') {
+				object.placeholder = byRegistration() ? 'Ej.: 050C00162907' : 'Ej.: AAA0012MOYN';
+				field.querySelector('.form-text').classList.add('visually-hidden');
+			}
 		}
-		syncPeriod();
+		if (!typeChanged) syncPeriod();
 		validate();
 	}
 
 	function submit() {
-		object.value = object.value.trim().toUpperCase();
+		object.value = identifierValue();
 		validate();
 		if (!form.checkValidity()) {
 			form.classList.add('was-validated');
@@ -152,7 +178,9 @@ function mountTaxpayerQuery(id, findRows, renderResults, { initial = false, alte
 		}
 		clearResults();
 		const query = {
-			session, tax: tax.value, identifier: object.value,
+			session, tax: tax.value, identifier: byRegistration() && object.value
+				? propertyRows.find(([, registration]) => registration === object.value)?.[0] ?? null
+				: object.value,
 			year: form.elements.year?.value || '', period: form.elements.period?.value || '',
 		};
 		status.innerHTML = loadingState(loadingMessage || 'Consultando información…');
@@ -165,7 +193,7 @@ function mountTaxpayerQuery(id, findRows, renderResults, { initial = false, alte
 					simulateError = false;
 					throw new Error('Consulta simulada');
 				}
-				if (query.identifier && !canConsult(session, query.tax, query.identifier)) {
+				if (query.identifier === null || (query.identifier && !canConsult(session, query.tax, query.identifier))) {
 					status.innerHTML = emptyMessage ? emptyState(emptyMessage) : statusAlert('warning', unavailableTaxpayerObject);
 					return;
 				}
@@ -192,6 +220,7 @@ function mountTaxpayerQuery(id, findRows, renderResults, { initial = false, alte
 		submit();
 	});
 	form.addEventListener('input', event => {
+		if (event.target.name === 'propertyType') return syncFields(true);
 		if (event.target === object) {
 			const start = object.selectionStart;
 			const end = object.selectionEnd;
@@ -298,20 +327,12 @@ function renderTaxpayerDocuments(route) {
 		${renderSelect(`${id}-year`, yearOptions(payment && !multi ? 2019 : 2024, 2026), { prompt: config.requiredYear ? 'Selecciona el año' : 'Todos los años', required: config.requiredYear, name: 'year', describedBy: payment ? `${id}-year-help` : undefined })}
 		<div class="invalid-feedback">Selecciona un año.</div>
 		${payment ? `<div class="form-text" id="${id}-year-help">Selecciona el año en el que realizaste el pago${multi ? ' del ROP multiplago' : ''}.</div>` : ''}</div>`;
-	let extra = '';
-	if (route === 'documentos-pago') {
-		const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
-			.map((month, index) => [String(index + 1).padStart(2, '0'), month]);
-		extra = `<div class="col-12 col-md-4 d-none"><label class="form-label" for="${id}-period">Periodo <span class="text-danger" aria-hidden="true">*</span></label>
-			${renderSelect(`${id}-period`, months, { prompt: 'Selecciona el mes', required: true, name: 'period', describedBy: `${id}-period-error` })}
-			<div class="invalid-feedback" id="${id}-period-error">Selecciona el mes.</div></div>`;
-	}
 	const taxes = route === 'documentos-pago'
-		? [...taxpayerTaxes, ['sobretasa', 'Sobretasa a la gasolina'], ['delineacion', 'Impuesto de delineación urbana'], ['publicidad', 'Impuesto de publicidad exterior visual'], ['ica', 'Impuesto de industria y comercio (ICA)']]
+		? certificationTaxes
 		: multi ? taxpayerTaxes : [...taxpayerTaxes, ['ica', 'ICA']];
 	if (route === 'declaraciones-presentadas' && !taxpayerSession.requiresObject) taxes.unshift(['todos', 'Todos los impuestos']);
 	return pageTitle(config.title, config.description) + section('Consultar información', taxpayerQueryForm(id, {
-		taxes, year, extra, taxPrompt: payment ? 'Selecciona el impuesto' : '', resetText: payment ? 'Limpiar' : undefined,
+		taxes, year, taxPrompt: payment ? 'Selecciona el impuesto' : '', resetText: payment ? 'Limpiar' : undefined,
 		initialStatus: multi ? multiplagoInitialState() : '',
 	}));
 }
@@ -328,17 +349,15 @@ function mountTaxpayerDocuments(route) {
 		});
 		return;
 	}
-	mountTaxpayerQuery('taxpayer-documents', query => (route === 'documentos-pago' ? paymentCertificationExamples : taxpayerDocumentExamples).filter(record =>
+	if (route === 'documentos-pago') return mountPaymentCertifications();
+	mountTaxpayerQuery('taxpayer-documents', query => taxpayerDocumentExamples.filter(record =>
 		matchesTaxpayerQuery(query, record.tax, record.object) &&
 		(!query.year || query.year === record.year) && (!query.period || query.period === 'Anual') &&
 		(config.kind !== 'receipt' || Boolean(record.multipayment) === Boolean(config.multipayment))
 	), (target, records, query) => {
 		let rows;
 		let headers;
-		if (config.kind === 'payment') {
-			renderPaymentCertificationResults(target, records, query.tax);
-			return;
-		} else if (config.kind === 'declaration') {
+		if (config.kind === 'declaration') {
 			headers = ['Impuesto', { predial: 'CHIP', vehiculos: 'Placa' }[query.tax] || 'Objeto', 'Año gravable', 'Periodo', 'Fecha de presentación', 'Estado'];
 			rows = records.map(record => [taxpayerTaxes.find(([tax]) => tax === record.tax)[1], record.object, record.year, 'Anual', record.date, tableBadge('Presentada', 'success')]);
 		} else {
@@ -346,11 +365,7 @@ function mountTaxpayerDocuments(route) {
 			rows = records.map(record => [record.object, record.year, record.reference, record.total]);
 		}
 		renderQueryResults(target, { id: 'taxpayer-documents-table', title: 'Resultados', headers, rows, formatCell: cell => cell });
-	}, route === 'documentos-pago' ? {
-		alternateField: { name: 'period', taxes: ['sobretasa', 'ica'] },
-		yearsForTax: tax => tax ? yearOptions(2019, 2026) : [],
-		pendingIntegration: query => !['predial', 'vehiculos'].includes(query.tax) ? 'La consulta de certificaciones para este impuesto está pendiente de integración.' : '',
-	} : {});
+	});
 }
 
 function mountTaxpayerPage(route) {

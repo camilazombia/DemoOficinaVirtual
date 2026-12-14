@@ -10,17 +10,17 @@ function paginationControls(page, pages, attributes = () => '', visiblePages = [
 
 function tableToolbar({ sizeId, searchId, placeholder = 'Buscar en los resultados.', searchLabel = 'Buscar en los resultados', selected = 10, sizes = [10, 20, 30], sizeAttributes = '', searchAttributes = '' }) {
 	return `<div class="row g-3 align-items-center mb-4">
-		<div class="col-12 col-md-auto d-flex align-items-center gap-2">
-			<label class="form-label small fw-semibold text-secondary mb-0" for="${sizeId}">Mostrar</label>
-			<select class="form-select form-select-sm w-auto" id="${sizeId}" aria-label="Datos por página" ${sizeAttributes}>${sizes.map((value) => `<option ${value === selected ? 'selected' : ''}>${value}</option>`).join('')}</select>
-			<span class="small text-secondary">registros por página</span>
-		</div>
-		<div class="col-12 col-md-5 ms-md-auto d-flex align-items-center gap-2">
+		<div class="col-12 col-md-5 d-flex align-items-center gap-2">
 			<label class="form-label small fw-semibold text-secondary mb-0" for="${searchId}">Buscar</label>
 			<div class="input-group input-group-sm">
 				<span class="input-group-text bg-white"><i class="bi bi-search" aria-hidden="true"></i></span>
 				<input class="form-control" type="search" id="${searchId}" aria-label="${searchLabel}" placeholder="${placeholder}" ${searchAttributes}>
 			</div>
+		</div>
+		<div class="col-12 col-md-auto ms-md-auto d-flex align-items-center gap-2">
+			<label class="form-label small fw-semibold text-secondary mb-0" for="${sizeId}">Mostrar</label>
+			<select class="form-select form-select-sm w-auto" id="${sizeId}" aria-label="Datos por página" ${sizeAttributes}>${sizes.map((value) => `<option ${value === selected ? 'selected' : ''}>${value}</option>`).join('')}</select>
+			<span class="small text-secondary">registros por página</span>
 		</div>
 	</div>`;
 }

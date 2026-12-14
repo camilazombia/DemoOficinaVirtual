@@ -281,6 +281,14 @@ Object.entries({ 'basic-first-name': ['PERSONA', 'MIGUEL'], 'basic-middle-name':
 });
 restoreRitFormValues(contentRoot);
 const existingRitPage = contentRoot.innerHTML;
+document.addEventListener('change', ({ target }) => {
+	if (!target.checked || !target.id?.startsWith('rit-demo-')) return;
+	for (const option of document.querySelectorAll('#rit-population input:checked')) {
+		if (option !== target && (target.hasAttribute('data-exclusive') || option.hasAttribute('data-exclusive'))) {
+			option.checked = false;
+		}
+	}
+});
 const corporateTaxpayerIdentity = Object.freeze({
 	fullName: 'CENTRO AUTOMOTOR DIESEL S A CENTRODIESEL', initials: 'CD',
 	documentType: 'NIT', documentTypeLabel: 'Número de Identificación Tributaria', documentNumber: '860032115',
@@ -654,6 +662,11 @@ function saveRitPersonalData() {
 	const personalDataForm = contentRoot.querySelector('form[aria-label="Formulario Mi RIT"]');
 	if (!personalDataForm) return;
 	const nextValues = readRitFormValues(personalDataForm);
+	if (!personalDataForm.querySelector('#rit-demographics')) {
+		for (const [key, value] of Object.entries(ritFormValues)) {
+			if (key.startsWith('rit-demo-')) nextValues[key] = value;
+		}
+	}
 	const status = document.getElementById("ritSaveStatus");
 	try {
 		persistRitFormValues(nextValues);
@@ -897,12 +910,23 @@ function renderCorporateRit() {
 	const basicSection = /(<section\b(?=[^>]*\baria-labelledby="basic-personal-data")[^>]*>[\s\S]*?<div class="row g-3">)[\s\S]*?(<\/div>\s*<\/section>)/;
 	const match = existingRitPage.match(basicSection);
 	if (!match) throw new Error('No fue posible encontrar la sección de datos básicos del RIT.');
-	return existingRitPage.replace(basicSection, (_, opening, closing) => opening + fields + closing);
+	return existingRitPage.replace(basicSection, (_, opening, closing) => opening + fields + closing)
+		.replace(/<section\b[^>]*aria-labelledby="rit-demographics"[^>]*>[\s\S]*?<\/section>/, '');
 }
 
 
 
 const ritCertificateTaxes = [['vehiculos', 'Impuestos de Vehículos', 'vehicles'], ['ica', 'ICA', 'ica'], ['reteica', 'RETEICA', 'reteica']];
+let ritCertificateIcaFailurePending = true;
+
+function setRitCertificateStatus(message, isError = false) {
+	const status = document.getElementById('ritCertificateDownloadStatus');
+	if (!status) return;
+	status.textContent = message;
+	status.classList.remove('d-none', isError ? 'text-success' : 'text-danger');
+	status.classList.add(isError ? 'text-danger' : 'text-success');
+	status.setAttribute('role', isError ? 'alert' : 'status');
+}
 
 function renderRitCertification() {
 	return pageTitle('Certificación RIT')
@@ -943,6 +967,13 @@ function showRitCertificateModal(trigger) {
 	const taxGroup = modal.querySelector('#ritCertificateTaxGroup');
 	const tax = modal.querySelector('#ritCertificateTax');
 	const submit = modal.querySelector('[type="submit"]');
+	const status = modal.querySelector('#ritCertificateDownloadStatus');
+	const clearStatus = () => {
+		status.textContent = 'El PDF se descargó correctamente.';
+		status.classList.add('d-none', 'text-success');
+		status.classList.remove('text-danger');
+		status.setAttribute('role', 'status');
+	};
 	tax.disabled = true;
 	const updateCertificateType = () => {
 		const byTax = type.value === 'impuesto';
@@ -950,12 +981,12 @@ function showRitCertificateModal(trigger) {
 		tax.disabled = !byTax;
 		if (!byTax) tax.value = '';
 		submit.disabled = byTax && !tax.checkValidity();
-		modal.querySelector('#ritCertificateDownloadStatus').classList.add('d-none');
+		clearStatus();
 	};
 	type.addEventListener('change', updateCertificateType);
 	tax.addEventListener('change', () => {
 		submit.disabled = !tax.checkValidity();
-		modal.querySelector('#ritCertificateDownloadStatus').classList.add('d-none');
+		clearStatus();
 	});
 	form.addEventListener('submit', event => {
 		event.preventDefault();
@@ -969,11 +1000,6 @@ function showRitCertificateModal(trigger) {
 			return;
 		}
 		const selectedTax = tax.value;
-		if (selectedTax === 'vehiculos') {
-			modal.addEventListener('hidden.bs.modal', () => showRitCertificateList(selectedTax), { once: true });
-			instance.hide();
-			return;
-		}
 		downloadRitCertificate(undefined, false, selectedTax);
 	});
 }
@@ -1051,9 +1077,14 @@ function renderPaymentPlans() {
 }
 
 function renderDeclaration(id) {
-	const configs = {
-		"declaraciones-blanco": { title: "Generar declaración en blanco", steps: ["Seleccionar tipo de impuesto", "Seleccionar año gravable", "Generar declaración en blanco"], fields: [{ label: "Tipo de impuesto", options: ["Impuesto Predial", "Impuesto de Vehículos", "ICA"], columns: 6 }, { label: "Año gravable", options: yearOptions(2024, 2026), columns: 6 }] },
-	};
+	if (id === "declaraciones-blanco") {
+		const fields = [
+			{ label: "Tipo de impuesto", options: ["Impuesto Predial", "Impuesto de Vehículos", "ICA"], columns: 6, required: true },
+			{ label: "Año gravable", options: yearOptions(2024, 2026), columns: 6, required: true },
+		];
+		return `${pageTitle("Generar declaración en blanco", "Selecciona el impuesto y la vigencia para continuar.")}
+			<div class="card"><div class="card-body p-3 p-md-4">${filterForm(fields, "Continuar")}</div></div>`;
+	}
 	const context = new URLSearchParams(window.location.search);
 	if (id === "declaraciones-generar") {
 		if (context.get('origen') === 'inicio') {
@@ -1118,9 +1149,7 @@ function renderDeclaration(id) {
 		return `${pageTitle("Generar declaración", "Selecciona el impuesto y la vigencia para continuar.")}
 			<div class="card"><div class="card-body p-3 p-md-4">${form}</div></div>`;
 	}
-	const config = configs[id];
-	if (!config) return `${pageTitle("Declaraciones presentadas", "Consulta el historial de declaraciones presentadas.")}${section("Filtros", `${filterForm([{ label: "Impuesto", options: ["Impuesto Predial", "Impuesto de Vehículos", "ICA"], prompt: "Todos los impuestos", columns: 6 }, { label: "Año gravable", options: yearOptions(2024, 2026), prompt: "Todos los años", columns: 3 }])}${table(["Impuesto", "Año gravable", "Periodo", "Fecha de presentación", "Estado"])}`)}`;
-	return `${pageTitle(config.title, "Selecciona los datos de la declaración.")}${section("Pasos", stepFlow(config.steps, config.fields))}`;
+	return `${pageTitle("Declaraciones presentadas", "Consulta el historial de declaraciones presentadas.")}${section("Filtros", `${filterForm([{ label: "Impuesto", options: ["Impuesto Predial", "Impuesto de Vehículos", "ICA"], prompt: "Todos los impuestos", columns: 6 }, { label: "Año gravable", options: yearOptions(2024, 2026), prompt: "Todos los años", columns: 3 }])}${table(["Impuesto", "Año gravable", "Periodo", "Fecha de presentación", "Estado"])}`)}`;
 }
 
 function renderInvoices() {
@@ -1135,72 +1164,10 @@ function renderPaymentHistory() { return renderPaymentHistoryPage(); }
 
 function renderProcedures() { return renderProcedureTracking(); }
 
-function paymentCertificationHeaders(tax) {
- const common = ["Periodo", "Referencia", "Valor pago", "Moneda", "Seleccionar"];
- if (tax === 'predial') return ["CHIP", "Matr\u00edcula inmobiliaria", "Referencia pago", "Direcci\u00f3n del predio", "A\u00f1o gravable", "Fecha pago", "Total pago", "Seleccionar"];
- if (tax === 'ica') return common;
- return (tax === 'delineacion' ? ["CDU", "Radicado"] : ["Placa", "Marca"]).concat(common);
-}
-function syncPaymentCertificationFields() {
- const taxInput = document.getElementById('payment-certification-tax');
- if (!taxInput) return;
- const tax = taxInput.value;
- taxInput.form.classList.remove('was-validated');
- const fields = document.getElementById('payment-certification-extra');
- const label = tax === 'predial' ? 'CHIP' : tax === 'delineacion' ? 'CDU' : 'Placa';
- fields.classList.toggle('d-none', tax === 'ica');
- document.getElementById('payment-certification-identifier-label').textContent = label;
- document.getElementById('payment-certification-identifier-error').textContent = `Ingresa ${label === 'Placa' ? 'la placa' : `el ${label}`}.`;
- document.getElementById('payment-certification-property-type').classList.toggle('d-none', tax !== 'predial');
- document.getElementById('payment-id-chip').checked = true;
- const input = document.getElementById('payment-certification-identifier');
- input.required = tax !== 'ica'; input.disabled = tax === 'ica'; input.value = '';
- document.getElementById('payment-certification-results').innerHTML = table(paymentCertificationHeaders(tax), [], {empty: 'Aún no hay resultados de pagos.'});
- const status = document.getElementById('payment-certification-status');
- status.textContent = ''; status.className = 'mt-3';
-}
-document.addEventListener('change', event => {
- if (event.target.id === 'payment-certification-tax') syncPaymentCertificationFields();
- if (event.target.name === 'payment-certification-property-type') {
-  document.getElementById('payment-certification-identifier-label').textContent = event.target.value === 'chip' ? 'CHIP' : 'Matr\u00edcula inmobiliaria';
-  const input = document.getElementById('payment-certification-identifier');
-  input.value = '';
-  input.form.classList.remove('was-validated');
-  document.getElementById('payment-certification-identifier-error').textContent = event.target.value === 'chip' ? 'Ingresa el CHIP.' : 'Ingresa la matrícula inmobiliaria.';
- }
-});
-
-document.addEventListener('reset', event => {
-	if (event.target.id !== 'payment-certification-form') return;
-	const status = document.getElementById('payment-certification-status');
-	status.className = 'mt-3';
-	status.textContent = '';
-	setTimeout(syncPaymentCertificationFields, 0);
-});
-
 function renderDocuments(id) {
 	if (id === "documentos-declaracion") return pageTitle('<span id="declaration-certification-title" class="d-inline-block pe-3">Certificaciones de declaración</span>');
 	if (id === "documentos-multipagos") return renderMultipaymentCertification();
-	if (id === "documentos-pago") {
-		return `${pageTitle('<span id="payment-certification-title" class="d-inline-block pe-3">Certificaciones de pago</span>', "Consulta los pagos para solicitar una certificación.")}
-		
-		<div class="alert alert-info">Si la descarga no se abre, permite las ventanas emergentes en tu navegador.</div>
-		${section("Consultar pagos", `<form id="payment-certification-form" class="mb-0" data-query-feedback="La consulta de pagos todavía no está disponible." novalidate>
-		<div class="row g-3 mb-3">
-		<div class="col-12 col-lg-4"><label class="form-label" for="payment-certification-tax">Impuesto</label><select class="form-select" id="payment-certification-tax" required><option value="vehiculos">Impuesto de vehículos automotores</option><option value="predial">Impuesto Predial Unificado</option><option value="ica">Impuesto de Industria y Comercio</option><option value="delineacion">Impuesto de Delineaci\u00f3n Urbana</option></select></div>
-		<div class="col-12 col-lg-4"><label class="form-label" for="payment-certification-year">Año del pago <span class="text-danger" aria-hidden="true">*</span></label>${renderSelect("payment-certification-year", yearOptions(2019, 2026), { prompt: "Selecciona un año", required: true })}<div class="invalid-feedback">Selecciona un año.</div></div>
-        <div class="col-12 col-lg-4" id="payment-certification-extra">
-        <fieldset id="payment-certification-property-type" class="d-none mb-2"><legend class="visually-hidden">Tipo de identificador del predio</legend><div class="form-check form-check-inline"><input class="form-check-input" type="radio" id="payment-id-chip" name="payment-certification-property-type" value="chip" checked><label class="form-check-label" for="payment-id-chip">CHIP</label></div><div class="form-check form-check-inline"><input class="form-check-input" type="radio" id="payment-id-matricula" name="payment-certification-property-type" value="matricula"><label class="form-check-label" for="payment-id-matricula">Matrícula inmobiliaria</label></div></fieldset>
-        <label class="form-label" id="payment-certification-identifier-label" for="payment-certification-identifier">Placa</label><input class="form-control text-uppercase" id="payment-certification-identifier" required aria-describedby="payment-certification-identifier-error"><div class="invalid-feedback" id="payment-certification-identifier-error">Ingresa el identificador.</div></div>
-		</div>${queryActions()}
-		<div id="payment-certification-status" data-query-status role="status"></div></form>`)}
-		${section("Resultados", `
-        
-        <div id="payment-certification-results">${table(paymentCertificationHeaders('vehiculos'), [], {empty: "Aún no hay resultados de pagos."})}</div>
-        
-		<div class="d-flex justify-content-end gap-2"><button class="btn btn-primary" type="button" disabled>Generar certificado</button></div>
-		`)}`;
-	}
+	if (id === "documentos-pago") return pageTitle("Certificaciones de pago") + emptyState("Selecciona el perfil Contribuyente o Gran contribuyente para consultar pagos.");
 	if (id === "documentos-retenciones") {
 		return `${pageTitle('<span id="withholding-title" class="d-inline-block pe-3">Retenciones practicadas</span>', "Consulta las retenciones por año gravable.")}${section("Año gravable", `${filterForm([{ label: "Año gravable", options: yearOptions(2024, 2026), columns: 6, required: true }])}`)}`;
 	}
@@ -1214,7 +1181,7 @@ function renderDocuments(id) {
 }
 
 function notificationItems() {
-	const manage = '<a class="btn btn-outline-primary btn-sm" href="https://accstorefront.cpc1y8ebrl-secretari1-s1-public.model-t.cc.commerce.ondemand.com/bogota/es/contribuyentes/presentar-declaracion?impuesto=1&amp;anioGravable=2026" target="_blank" rel="noopener noreferrer" aria-label="Gestionar comunicación en la oficina virtual">Ir <i class="bi bi-box-arrow-up-right ms-1" aria-hidden="true"></i></a>';
+	const manage = '<a class="btn btn-outline-primary btn-sm" href="https://accstorefront.cpc1y8ebrl-secretari1-s1-public.model-t.cc.commerce.ondemand.com/bogota/es/contribuyentes/presentar-declaracion?impuesto=1&amp;anioGravable=2026" target="_blank" rel="noopener noreferrer" aria-label="Abrir la presentación de declaración en la Oficina Virtual">Ir a presentar declaración <i class="bi bi-box-arrow-up-right ms-1" aria-hidden="true"></i></a>';
 	const attachments = (names) => `<ul class="list-unstyled small mb-0">${names.map((name) => `<li class="d-flex flex-wrap align-items-center justify-content-between gap-2 border rounded-3 p-3 mb-2"><span><i class="bi bi-file-earmark-pdf text-danger me-2" aria-hidden="true"></i>${name}</span><span><a class="btn btn-outline-primary btn-sm" href="output/pdf/anexo-notificacion-prueba.pdf" download="${name}" aria-label="Descargar ${name}"><i class="bi bi-download me-1" aria-hidden="true"></i>Descargar PDF</a></span></li>`).join('')}</ul>`;
 	const rows = [
 		['', 'Oficina de Control Masivo', 'Auto de archivo', '24.10.2024 07:00:00', attachments(['Comunicaciones oficiales enviadas.pdf', 'Auto de archivo 105-f-77 puntual y masivo.pdf']), manage],
@@ -1260,18 +1227,17 @@ function notificationList(items, compact = false) {
  }).join('');
 }
 function notificationTable(items) {
- const headers = ['Oficina gestora', 'Asunto', 'Tipo', 'Estado de lectura', 'Fecha', 'Acciones'];
+ const headers = ['Oficina gestora', 'Asunto', 'Tipo', 'Fecha', 'Acciones'];
  const rows = items.map(({ row, type, read, key }) => [
   row[1],
   `<span data-inbox-subject class="${read ? '' : 'fw-semibold'}">${row[2]}</span>`,
   tableBadge(type),
-  `<span data-inbox-read>${tableBadge(read ? 'Leída' : 'No leída', read ? 'secondary' : 'info')}</span>`,
   `<time class="text-nowrap">${row[3].replaceAll('.', '/')}</time>`,
-  `<div class="d-inline-flex align-items-center flex-nowrap gap-2 text-nowrap">${row[4] ? `<button class="btn btn-outline-primary btn-sm px-3 text-nowrap" type="button" data-inbox-detail="${key}" data-inbox-attachments aria-haspopup="dialog"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Anexos (${(row[4].match(/<li /g) || []).length})</button>` : ''}<button class="btn btn-outline-primary btn-sm px-3 text-nowrap" type="button" data-inbox-detail="${key}" aria-haspopup="dialog"><i class="bi bi-eye me-1" aria-hidden="true"></i>Ver</button></div>`
+  `<div class="d-flex flex-wrap align-items-center gap-2"><button class="btn btn-outline-primary btn-sm px-3 text-nowrap" type="button" data-inbox-detail="${key}" aria-haspopup="dialog"><i class="bi bi-eye me-1" aria-hidden="true"></i>Ver detalle</button></div>`
  ]);
  return table(headers, rows, {
   id: 'notification-page-list', paginationManaged: true, label: 'Comunicaciones del buzón', containerClass: 'mx-3 mb-3',
-  empty: 'No hay comunicaciones en esta bandeja.', unsortable: [5],
+  empty: 'No hay comunicaciones en esta bandeja.', unsortable: [4],
   rowAttributes: index => {
    const { row, read } = items[index];
    return `data-inbox-item class="${read ? '' : 'table-primary'}" data-search="${row[2]} ${row[1]} ${row[3].replaceAll('.', '/')} ${row[3]}"`;
@@ -1290,11 +1256,9 @@ document.addEventListener('click', event => {
  try { localStorage.setItem('hacienda-inbox-v1', JSON.stringify(notificationState)); } catch {}
  rowElement.classList.remove('table-primary');
  rowElement.querySelector('[data-inbox-subject]').classList.remove('fw-semibold');
- const badge = rowElement.querySelector('[data-inbox-read]');
- badge.innerHTML = tableBadge('Leída');
  refreshNotificationPreview();
  showDetailModal({
-  title: trigger.hasAttribute('data-inbox-attachments') ? 'Documentos adjuntos' : row[2],
+  title: row[2],
   trigger,
   body: `<p class="small text-secondary">${row[1]} · ${row[3].replaceAll('.', '/')}</p><p>${row[6] || 'Consulta los documentos asociados a esta comunicación.'}</p>${row[4] || ''}${row[5] || ''}`
  });
@@ -1996,57 +1960,15 @@ document.addEventListener("click", (event) => {
 	toggle.setAttribute("aria-label", `${isPassword ? "Ocultar" : "Mostrar"} ${passwordInput.labels[0].textContent.replace("*", "").trim().toLowerCase()}`);
 });
 
-function showRitCertificateList(selectedTax = document.getElementById("ritCertificateTax")?.value) {
-	if (!selectedTax) return;
-	if (selectedTax !== "vehiculos") {
-		downloadRitCertificate(undefined, false, selectedTax);
-		return;
-	}
-	document.getElementById("ritCertificateDownloadStatus")?.classList.add("d-none");
-	const modal = document.createElement("div");
-	modal.className = "modal fade";
-	modal.tabIndex = -1;
-	modal.setAttribute("aria-labelledby", "ritVehicleListTitle");
-	const vehicleList = `
-			${tableToolbar({ sizeId: "rit-vehicle-size", searchId: "rit-vehicle-search", placeholder: "Buscar por placa", searchAttributes: "data-vehicle-search" })}
-			<div class="table-responsive app-table-container mb-3" tabindex="0" role="region" aria-label="Certificados de vehículos"><table data-pagination-managed class="table app-table table-hover align-middle mb-0"><thead class="table-light"><tr><th scope="col">Placa</th><th scope="col">Marca</th><th scope="col">Acciones</th></tr></thead><tbody><tr data-vehicle-row><td>DEM033</td><td></td><td class="text-center"><button type="button" class="btn btn-outline-primary btn-sm px-3" data-vehicle-download aria-label="Descargar certificado del vehículo DEM033">Descargar certificado</button></td></tr><tr data-vehicle-empty hidden><td colspan="3" class="text-center text-secondary">No se encontraron resultados.</td></tr></tbody></table></div>
-			${tablePaginationFooter({ label: "vehículos", summary: tablePageSummary(1, 0, 10), controls: paginationControls(1, 1), summaryAttributes: "data-vehicle-summary" })}
-			<button type="button" class="btn btn-light w-100 mt-3" data-vehicle-download>Generar</button>`;
-	modal.innerHTML = `<div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
-		<div class="modal-header bg-light"><h2 class="modal-title fs-5" id="ritVehicleListTitle">Impuestos de Vehículos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
-		<div class="modal-body p-4">
-			${taxpayerSession ? taxpayerQueryForm('rit-vehicle-certificate', { tax: 'vehiculos' }) : vehicleList}
-		</div></div></div>`;
-	document.body.appendChild(modal);
-	if (taxpayerSession) {
-		mountTaxpayerQuery('rit-vehicle-certificate', query =>
-			myVehicles.filter(vehicle => taxpayerHomeObjects.vehiculos.includes(vehicle.plate) && matchesTaxpayerQuery(query, 'vehiculos', vehicle.plate)), (target, vehicles) => {
-			renderQueryResults(target, {
-				id: 'rit-vehicle-results', title: 'Certificados de vehículos', headers: ['Placa', 'Marca', 'Acciones'],
-				rows: vehicles.map(vehicle => [vehicle.plate, vehicle.brand, vehicle.plate]), unsortable: [2],
-				formatCell: (cell, index) => index === 2
-					? `<button type="button" class="btn btn-outline-primary btn-sm" data-vehicle-download="${cell}" aria-label="Descargar certificado del vehículo ${cell}">Descargar certificado</button>`
-					: cell,
-			});
-		}, { initial: true });
-	}
-	const instance = new bootstrap.Modal(modal);
-	modal.addEventListener("input", (event) => {
-		if (!event.target.matches("[data-vehicle-search]")) return;
-		const matches = "dem033".includes(event.target.value.trim().toLowerCase());
-		modal.querySelector("[data-vehicle-row]").hidden = !matches;
-		modal.querySelector("[data-vehicle-empty]").hidden = matches;
-		modal.querySelector("[data-vehicle-summary]").textContent = tablePageSummary(matches ? 1 : 0, 0, 10);
-		modal.querySelector(".btn-light").disabled = !matches;
-	});
-	modal.addEventListener("click", (event) => {
-		const action = event.target.closest("[data-vehicle-download]");
-		if (!action) return;
-		downloadRitCertificate(action.dataset.vehicleDownload || "DEM033", false, selectedTax);
-		instance.hide();
-	});
-	modal.addEventListener("hidden.bs.modal", () => { instance.dispose(); modal.remove(); }, { once: true });
-	instance.show();
+function ritCertificateVehicleObjects() {
+	if (!taxpayerSession) return [{ plate: 'DEM033' }];
+	return [...taxpayerObjects.vehiculos.keys()]
+		.filter(plate => taxpayerCanConsult(taxpayerSession, 'vehiculos', plate))
+		.map(plate => ({
+			plate,
+			brand: myVehicles.find(vehicle => vehicle.plate === plate)?.brand
+				?? paymentHistoryExamples.vehiculos.rows.find(row => row[0] === plate)?.[2],
+		}));
 }
 
 function downloadRitCertificate(vehiclePlate, registration = false, taxId) {
@@ -2062,11 +1984,22 @@ function downloadRitCertificate(vehiclePlate, registration = false, taxId) {
 		"Documento sin validez oficial",
 		...fields.map(([label, value]) => `${label}: ${value === '—' ? 'Sin información' : value}`),
 		...(!registration ? [`Impuesto: ${tax[1]}`] : []),
-		...(vehiclePlate ? [`Placa: ${vehiclePlate}`] : []),
+		...(selectedTax === 'vehiculos' ? [
+			'Objetos registrados:',
+			...ritCertificateVehicleObjects().map(({ plate, brand }) => `Placa: ${plate}${brand ? ` · ${brand}` : ''}`),
+		] : vehiclePlate ? [`Placa: ${vehiclePlate}`] : []),
 		`Fecha de generacion: ${new Date().toLocaleDateString("es-CO")}`,
 	];
-	downloadLocalPdf(registration ? 'inscripcion-rit.pdf' : `certificado-rit-${selectedTax}.pdf`, pdfText);
-	document.getElementById("ritCertificateDownloadStatus")?.classList.remove("d-none");
+	try {
+		if (!registration && selectedTax === 'ica' && ritCertificateIcaFailurePending) {
+			ritCertificateIcaFailurePending = false;
+			throw new Error('Fallo de descarga de prueba');
+		}
+		downloadLocalPdf(registration ? 'inscripcion-rit.pdf' : `certificado-rit-${selectedTax}.pdf`, pdfText);
+		setRitCertificateStatus('El PDF se descargó correctamente.');
+	} catch {
+		setRitCertificateStatus('No fue posible descargar el certificado RIT. Inténtalo nuevamente.', true);
+	}
 }
 
 function downloadLocalPdf(filename, pdfText) {

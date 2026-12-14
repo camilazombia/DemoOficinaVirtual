@@ -165,7 +165,7 @@ function renderAgentWizard() {
 				<div class="tab-pane ${agentWizardDraft.step === 3 ? 'show active' : ''}" id="agent-pane-3" role="tabpanel" aria-labelledby="agent-step-3" tabindex="0"><h2 class="h5">Agrega las autorizaciones</h2><p class="small text-secondary">Selecciona el impuesto, año gravable y periodo. Puedes agregar más de una autorización.</p>
 				<form id="agentAuthorizationForm" class="row g-3" novalidate><div class="col-12 col-md-4"><label class="form-label" for="agentAuthTax">Impuesto <span class="text-danger">*</span></label><select class="form-select" id="agentAuthTax" required><option value="">Selecciona un impuesto</option>${Object.entries(agentTaxNames).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select><div class="invalid-feedback">Selecciona el impuesto.</div></div><div class="col-12 col-md-4"><label class="form-label" for="agentAuthYear">Año gravable <span class="text-danger">*</span></label><select class="form-select" id="agentAuthYear" required disabled><option value="">Selecciona el año</option>${Array.from({ length: 11 }, (_, i) => `<option>${2026 - i}</option>`).join('')}</select><div class="invalid-feedback">Selecciona el año gravable.</div></div><div class="col-12 col-md-4"><label class="form-label" for="agentAuthPeriod">Periodo <span class="text-danger">*</span></label><select class="form-select" id="agentAuthPeriod" required disabled><option value="">Selecciona el periodo</option></select><div class="invalid-feedback">Selecciona el periodo.</div></div>
                 <div class="col-12 d-none" id="agentAuthObjectField"><div class="bg-body-tertiary border rounded p-3 p-md-4"><h3 class="h6 mb-3" id="agentAuthObjectHeading">Identifica el predio</h3><div class="row g-3 align-items-start">
- <fieldset class="col-12 col-md-5 d-none" id="agentAuthProperty"><legend class="form-label fs-6 mb-2">Tipo de identificación</legend><div class="d-flex flex-wrap gap-3 pt-2"><div class="form-check"><input class="form-check-input" type="radio" name="agentPropertyType" id="agentPropertyChip" value="CHIP" checked><label class="form-check-label" for="agentPropertyChip">CHIP</label></div><div class="form-check"><input class="form-check-input" type="radio" name="agentPropertyType" id="agentPropertyRegistration" value="Matrícula"><label class="form-check-label" for="agentPropertyRegistration">Matrícula inmobiliaria</label></div></div></fieldset>
+ ${propertyIdentificationOptions({ id: 'agentAuthProperty', name: 'agentPropertyType', prefix: 'agentProperty', classes: 'col-12 col-md-5', chip: 'CHIP', registration: 'Matrícula' })}
  <div class="col-12 col-md-7" id="agentAuthObjectInputColumn"><label class="form-label" for="agentAuthObject" id="agentAuthObjectLabel">CHIP <span class="text-danger">*</span></label><input class="form-control text-uppercase" id="agentAuthObject" autocomplete="off" aria-describedby="agentAuthObjectHelp"><div class="invalid-feedback">Ingresa la identificación del predio o la placa.</div><div class="form-text" id="agentAuthObjectHelp"></div></div>
  </div></div></div>
 				<div class="col-12 text-end"><button class="btn btn-outline-primary" type="submit"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar autorización</button></div></form><p class="small text-danger mt-3 d-none" id="agentAuthorizationError" role="alert"></p>
@@ -362,3 +362,20 @@ document.addEventListener('submit', (event) => {
 	form.reset(); form.classList.remove('was-validated'); updateAgentAuthorizationFields();
 	document.getElementById('agentAuthTax').focus();
 });
+
+function propertyIdentificationOptions({ id, prefix, classes, name = 'propertyType', chip = 'chip', registration = 'registration' }) {
+	const attributes = id ? `id="${id}"` : 'name="propertySearch" disabled';
+	return `<fieldset class="${classes} d-none" ${attributes}>
+		<legend class="form-label fs-6 mb-2">Buscar predio por</legend>
+		<div class="d-flex flex-wrap gap-3 pt-2">
+			<div class="form-check">
+				<input class="form-check-input" type="radio" name="${name}" id="${prefix}Chip" value="${chip}" checked>
+				<label class="form-check-label" for="${prefix}Chip">CHIP</label>
+			</div>
+			<div class="form-check">
+				<input class="form-check-input" type="radio" name="${name}" id="${prefix}Registration" value="${registration}">
+				<label class="form-check-label" for="${prefix}Registration">Matrícula inmobiliaria</label>
+			</div>
+		</div>
+	</fieldset>`;
+}
